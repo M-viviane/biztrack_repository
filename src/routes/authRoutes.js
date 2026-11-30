@@ -1,6 +1,8 @@
 const express = require("express");
 
 const router = express.Router();
+const validate = require("../middleware/validator");
+const { registerSchema, loginSchema } = require("../validators/authvalidator");
 
 const authController = require("../controllers/authController");
 
@@ -13,10 +15,10 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 // ===============================
 
 // Register
-router.post("/register", authController.register);
+router.post("/register", validate(registerSchema), authController.register);
 
 // Login
-router.post("/login", authController.login);
+router.post("/login", validate(loginSchema), authController.login);
 
 
 // ===============================
@@ -28,10 +30,7 @@ router.get(
   "/profile",
   authMiddleware,
   (req, res) => {
-    res.status(200).json({
-      message: "You are authenticated",
-      user: req.user
-    });
+    res.status(200).json({ data: req.user });
   }
 );
 

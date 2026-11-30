@@ -1,6 +1,8 @@
 const express = require("express");
 
 const router = express.Router();
+const validate = require("../middleware/validator");
+const { createPurchaseSchema, updatePurchaseSchema } = require("../validators/purchasevalidator");
 
 const purchaseController = require("../controllers/purchaseController");
 const authmiddleware= require("../middleware/authMiddleware");
@@ -12,6 +14,7 @@ router.post("/",
     authmiddleware,
     rolemiddleware("ADMIN","MANAGER"),
     
+    validate(createPurchaseSchema),
     purchaseController.createPurchase);
 
 // Get all purchases
@@ -31,6 +34,7 @@ router.get("/:id",
 router.put("/:id",
     authmiddleware,
     rolemiddleware("ADMIN","MANAGER"),
+    validate(updatePurchaseSchema),
     purchaseController.updatePurchase);
 
 // Delete purchase

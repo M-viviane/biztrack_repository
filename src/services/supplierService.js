@@ -1,9 +1,13 @@
 const prisma = require("../config/prisma");
+const {
+  NotFoundError,
+  ValidationError,
+} = require("../utils/AppError");
 
 // CREATE SUPPLIER
 const createSupplier = async ({ name, phone, email, address }) => {
   if (!name || !name.trim()) {
-    throw new Error("Supplier name is required");
+    throw new ValidationError("Supplier name is required");
   }
 
   return await prisma.suppliers.create({
@@ -32,7 +36,7 @@ const getSupplierById = async (id) => {
   });
 
   if (!supplier) {
-    throw new Error("Supplier not found");
+    throw new NotFoundError("Supplier not found");
   }
 
   return supplier;

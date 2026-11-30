@@ -1,18 +1,23 @@
 const prisma = require("../config/prisma");
+const {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+} = require("../utils/AppError");
 
 // =========================
 // STOCK IN
 // =========================
 const stockIn = async ({ productId, quantity, reference }) => {
   if (!productId || !quantity) {
-    throw new Error("productId and quantity are required");
+    throw new ValidationError("productId and quantity are required");
   }
 
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
 
   if (quantityNumber <= 0) {
-    throw new Error("Quantity must be greater than 0");
+    throw new ValidationError("Quantity must be greater than 0");
   }
 
   // Check if product exists
@@ -23,13 +28,13 @@ const stockIn = async ({ productId, quantity, reference }) => {
   });
 
   if (!product) {
-    throw new Error("Product not found");
+    throw new NotFoundError("Product not found");
   }
 
   // Retired products cannot receive new stock.
   // (Stock-out is still allowed so leftover stock can be written off.)
   if (!product.isActive) {
-    throw new Error("Product is inactive and cannot receive new stock");
+    throw new ConflictError("Product is inactive and cannot receive new stock");
   }
 
   // Create inventory if it does not exist,
@@ -71,11 +76,11 @@ const stockIn = async ({ productId, quantity, reference }) => {
 // =========================
 const stockOut = async ({ productId, quantity, reference }) => {
   if (!productId) {
-    throw new Error("Product ID is required");
+    throw new ValidationError("Product ID is required");
   }
 
   if (!quantity || Number(quantity) <= 0) {
-    throw new Error("Quantity must be greater than 0");
+    throw new ValidationError("Quantity must be greater than 0");
   }
 
   const productIdNumber = Number(productId);
@@ -89,7 +94,7 @@ const stockOut = async ({ productId, quantity, reference }) => {
   });
 
   if (!product) {
-    throw new Error("Product not found");
+    throw new NotFoundError("Product not found");
   }
 
   // Transaction
@@ -102,12 +107,12 @@ const stockOut = async ({ productId, quantity, reference }) => {
     });
 
     if (!inventory) {
-      throw new Error("Inventory record not found");
+      throw new ConflictError("Inventory record not found");
     }
 
     // Prevent negative stock
     if (inventory.quantity < quantityNumber) {
-      throw new Error(
+      throw new ConflictError(
         `Insufficient stock. Available quantity: ${inventory.quantity}`
       );
     }
@@ -172,7 +177,7 @@ const getInventoryByProduct = async (productId) => {
   });
 
   if (!inventory) {
-    throw new Error("Inventory not found for this product");
+    throw new NotFoundError("Inventory not found for this product");
   }
 
   return inventory;

@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { ConflictError } = require("../utils/AppError");
 
 // CREATE PRODUCT
 const createProduct = async (data) => {
@@ -83,11 +84,8 @@ const buildProductUpdate = (data) => {
   return update;
 };
 
-const retiredProductError = () => {
-  const error = new Error("Product is retired and cannot be edited");
-  error.statusCode = 409;
-  return error;
-};
+const retiredProductError = () =>
+  new ConflictError("Product is retired and cannot be edited");
 
 // UPDATE PRODUCT
 // Returns null when no product has this id.
@@ -182,9 +180,7 @@ const setProductActive = async (id, isActive, alreadyMessage) => {
     }
 
     // The product exists, but its status is already what was requested.
-    const conflictError = new Error(alreadyMessage);
-    conflictError.statusCode = 409;
-    throw conflictError;
+    throw new ConflictError(alreadyMessage);
   }
 };
 

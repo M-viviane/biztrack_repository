@@ -1,5 +1,7 @@
 const express = require("express");
 const router = express.Router();
+const validate = require("../middleware/validator");
+const { createSupplierSchema } = require("../validators/suppliervalidator");
 
 const {
   createSupplier,
@@ -12,6 +14,7 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 router.post("/",
   authMiddleware,
   roleMiddleware("ADMIN","MANAGER"),
+  validate(createSupplierSchema),
   createSupplier);
 router.get("/", 
   authMiddleware,

@@ -1,5 +1,9 @@
 
 const prisma = require("../config/prisma");
+const {
+  NotFoundError,
+  ValidationError,
+} = require("../utils/AppError");
 
 const allowedCategories = [
   "RENT",
@@ -16,23 +20,23 @@ const createExpense = async (data) => {
   const { title, category, description, amount, expenseDate } = data;
 
   if (!title || !title.trim()) {
-    throw new Error("Expense title is required");
+    throw new ValidationError("Expense title is required");
   }
 
   if (!allowedCategories.includes(category)) {
-    throw new Error(
+    throw new ValidationError(
       "Invalid category. Use RENT, ELECTRICITY, TRANSPORT, INTERNET or OTHER"
     );
   }
 
   if (amount === undefined || amount === null) {
-    throw new Error("Expense amount is required");
+    throw new ValidationError("Expense amount is required");
   }
 
   const amountNumber = Number(amount);
 
   if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
-    throw new Error("Expense amount must be greater than 0");
+    throw new ValidationError("Expense amount must be greater than 0");
   }
 
   const expense = await prisma.expense.create({
@@ -68,7 +72,7 @@ const getExpenseById = async (id) => {
   const expenseId = Number(id);
 
   if (!Number.isInteger(expenseId) || expenseId <= 0) {
-    throw new Error("Invalid expense ID");
+    throw new ValidationError("Invalid expense ID");
   }
 
   const expense = await prisma.expense.findUnique({
@@ -78,7 +82,7 @@ const getExpenseById = async (id) => {
   });
 
   if (!expense) {
-    throw new Error("Expense not found");
+    throw new NotFoundError("Expense not found");
   }
 
   return expense;
@@ -91,7 +95,7 @@ const updateExpense = async (id, data) => {
   const expenseId = Number(id);
 
   if (!Number.isInteger(expenseId) || expenseId <= 0) {
-    throw new Error("Invalid expense ID");
+    throw new ValidationError("Invalid expense ID");
   }
 
   const expense = await prisma.expense.findUnique({
@@ -101,14 +105,14 @@ const updateExpense = async (id, data) => {
   });
 
   if (!expense) {
-    throw new Error("Expense not found");
+    throw new NotFoundError("Expense not found");
   }
 
   const updateData = {};
 
   if (data.title !== undefined) {
     if (!data.title.trim()) {
-      throw new Error("Expense title cannot be empty");
+      throw new ValidationError("Expense title cannot be empty");
     }
 
     updateData.title = data.title;
@@ -116,7 +120,7 @@ const updateExpense = async (id, data) => {
 
   if (data.category !== undefined) {
     if (!allowedCategories.includes(data.category)) {
-      throw new Error("Invalid expense category");
+      throw new ValidationError("Invalid expense category");
     }
 
     updateData.category = data.category;
@@ -130,7 +134,7 @@ const updateExpense = async (id, data) => {
     const amountNumber = Number(data.amount);
 
     if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
-      throw new Error("Expense amount must be greater than 0");
+      throw new ValidationError("Expense amount must be greater than 0");
     }
 
     updateData.amount = amountNumber;
@@ -140,7 +144,7 @@ const updateExpense = async (id, data) => {
     const date = new Date(data.expenseDate);
 
     if (Number.isNaN(date.getTime())) {
-      throw new Error("Invalid expense date");
+      throw new ValidationError("Invalid expense date");
     }
 
     updateData.expenseDate = date;
@@ -163,7 +167,7 @@ const deleteExpense = async (id) => {
   const expenseId = Number(id);
 
   if (!Number.isInteger(expenseId) || expenseId <= 0) {
-    throw new Error("Invalid expense ID");
+    throw new ValidationError("Invalid expense ID");
   }
 
   const expense = await prisma.expense.findUnique({
@@ -173,7 +177,7 @@ const deleteExpense = async (id) => {
   });
 
   if (!expense) {
-    throw new Error("Expense not found");
+    throw new NotFoundError("Expense not found");
   }
 
   return await prisma.expense.delete({

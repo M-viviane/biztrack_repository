@@ -88,7 +88,7 @@ Check it is running:
 
 ```bash
 curl http://localhost:5000/api/healthroutes
-# {"status":"OK","message":"BizTrack API is running"}
+# {"data":{"status":"OK","message":"BizTrack API is running"}}
 ```
 
 ### 6. Create the first admin
@@ -123,7 +123,7 @@ Log in again afterwards so your new token carries the ADMIN role.
 ### Log in
 
 ```bash
-# 1. Register (new users get the STAFF role)
+# 1. Register (new users get the STAFF role; password: 8+ characters)
 curl -X POST http://localhost:5000/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{"name":"Ama","email":"ama@example.com","password":"a-good-password"}'
@@ -132,7 +132,7 @@ curl -X POST http://localhost:5000/api/auth/register \
 curl -X POST http://localhost:5000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ama@example.com","password":"a-good-password"}'
-# {"message":"Login successful","data":{"user":{...},"token":"eyJ..."}}
+# {"data":{"user":{...},"token":"eyJ..."}}
 ```
 
 Send the token on every other request. It is valid for **1 day**.
@@ -219,6 +219,46 @@ so past sales and purchases still point to it.
   is still allowed, to write off what is left.
 - An ADMIN can bring one back with `PATCH /api/products/:id/restore`.
 
+### Responses and errors
+
+A successful response puts the result under `data`:
+
+```json
+{ "data": { "id": 1, "name": "Soap", "sku": "SOAP-1" } }
+```
+
+A failed response always has the same shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed",
+    "details": [{ "field": "selling_price", "message": "Selling price cannot be negative" }]
+  }
+}
+```
+
+| Status | `code`             | When                                                       |
+| ------ | ------------------ | ---------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | Invalid body (checked with Zod), invalid JSON or invalid id |
+| 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
+| 403    | `FORBIDDEN`        | Your role is not allowed                                   |
+| 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
+| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
+| 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
+
+`details` is `null` when there is nothing more to say. When
+`NODE_ENV=production`, a 500 never includes the stack trace or the internal
+error message. Outside production it adds `details.message` and `stack` to
+help with debugging.
+
+**For developers:** throw one of the classes from `src/utils/AppError.js`
+(`ValidationError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`,
+`ConflictError`) and let it bubble up. Express 5 sends errors from async
+handlers to `src/middleware/errorHandler.js`, so controllers do not need
+`try/catch`.
+
 ## Project structure
 
 ```
@@ -231,11 +271,11 @@ src/
   app.js              Express app: middleware and routes (no port, so tests can load it)
   config/             env.js (config check) and prisma.js (database client)
   routes/             URLs, plus which login and roles each one needs
-  middleware/         authMiddleware (login), roleMiddleware (roles), validator
+  middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request bodies
-  utils/              helpers (JWT)
+  utils/              helpers (JWT, AppError classes)
 test/                 automated tests (*.test.js)
 ```
 

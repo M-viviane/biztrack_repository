@@ -1,152 +1,75 @@
 const inventoryService = require("../services/inventoryService");
-const prisma = require("../config/prisma");
+const parseId = require("../utils/parseId");
+
+// No try/catch: Express 5 sends thrown errors to the global error handler.
+// Database work lives in inventoryService, not here.
 
 // STOCK IN
 const stockIn = async (req, res) => {
-  try {
-    const { productId, quantity, reference } = req.body;
+  const { productId, quantity, reference } = req.body;
 
-    const result = await inventoryService.stockIn({
-      productId,
-      quantity,
-      reference,
-    });
+  const result = await inventoryService.stockIn({
+    productId,
+    quantity,
+    reference,
+  });
 
-    res.status(201).json({
-      message: "Stock added successfully",
-      data: result,
-    });
-  } catch (error) {
-    res.status(400).json({
-      message: error.message,
-    });
-  }
+  res.status(201).json({ 
+    data: result 
+  });
 };
 
 // STOCK OUT
 const stockOut = async (req, res) => {
-  try {
-    const { productId, quantity, reference } = req.body;
+  const { productId, quantity, reference } = req.body;
 
-    const result = await inventoryService.stockOut({
-      productId,
-      quantity,
-      reference,
-    });
+  const result = await inventoryService.stockOut({
+    productId,
+    quantity,
+    reference,
+  });
 
-    res.status(200).json({
-      message: "Stock removed successfully",
-      data: result,
-    });
-  } catch (error) {
-    res.status(400).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({ data: result });
 };
 
 // GET CURRENT INVENTORY
 const getInventory = async (req, res) => {
-  try {
-    const inventory = await prisma.inventory.findMany({
-      include: {
-        product: true,
-      },
-      orderBy: {
-        id: "asc",
-      },
-    });
+  const inventory = await inventoryService.getInventory();
 
-    res.status(200).json({
-      message: "Inventory retrieved successfully",
-      inventory,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({ 
+    data: inventory
+   });
 };
 
 // GET INVENTORY BY PRODUCT
 const getInventoryByProduct = async (req, res) => {
-  try {
-    const productId = Number(req.params.productId);
+  const productId = parseId(req.params.productId, "productId");
 
-    const inventory = await prisma.inventory.findUnique({
-      where: {
-        productId,
-      },
-      include: {
-        product: true,
-      },
-    });
+  const inventory = await inventoryService.getInventoryByProduct(productId);
 
-    if (!inventory) {
-      return res.status(404).json({
-        message: "Inventory not found for this product",
-      });
-    }
-
-    res.status(200).json({
-      inventory,
+  res.status(200).json({
+     data: inventory 
     });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
 };
 
 // GET ALL MOVEMENTS
 const getMovements = async (req, res) => {
-  try {
-    const movements = await prisma.inventoryMovement.findMany({
-      include: {
-        product: true,
-      },
-      orderBy: {
-        createdAt: "asc",
-      },
-    });
+  const movements = await inventoryService.getMovements();
 
-    res.status(200).json({
-      message: "Inventory movements retrieved successfully",
-      movements,
+  res.status(200).json({
+     data: movements 
     });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
 };
 
 // GET MOVEMENTS BY PRODUCT
 const getMovementsByProduct = async (req, res) => {
-  try {
-    const productId = Number(req.params.productId);
+  const productId = parseId(req.params.productId, "productId");
 
-    const movements = await prisma.inventoryMovement.findMany({
-      where: {
-        productId,
-      },
-      include: {
-        product: true,
-      },
-      orderBy: {
-        createdAt: "asc",
-      },
-    });
+  const movements = await inventoryService.getMovementsByProduct(productId);
 
-    res.status(200).json({
-      message: "Product inventory history retrieved successfully",
-      movements,
+  res.status(200).json({
+     data: movements 
     });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
 };
 
 module.exports = {

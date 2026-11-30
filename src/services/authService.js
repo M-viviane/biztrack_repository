@@ -1,6 +1,10 @@
 const bcrypt = require("bcrypt");
 
 const prisma = require("../config/prisma");
+const {
+  ConflictError,
+  UnauthorizedError,
+} = require("../utils/AppError");
 
 const { generateToken } = require("../utils/jwt");
 
@@ -18,7 +22,7 @@ const registerUser = async ({ name, email, password }) => {
   });
 
   if (existingUser) {
-    throw new Error("Email already exists");
+    throw new ConflictError("Email already exists");
   }
 
   // Find STAFF role
@@ -74,12 +78,12 @@ const loginUser = async ({ email, password }) => {
 
   // User not found
   if (!user) {
-    throw new Error("Invalid email or password");
+    throw new UnauthorizedError("Invalid email or password");
   }
 
   // Check if password exists
   if (!user.password) {
-    throw new Error("Invalid email or password");
+    throw new UnauthorizedError("Invalid email or password");
   }
 
   // Compare password
@@ -90,7 +94,7 @@ const loginUser = async ({ email, password }) => {
 
   // Wrong password
   if (!passwordMatch) {
-    throw new Error("Invalid email or password");
+    throw new UnauthorizedError("Invalid email or password");
   }
 
   // Generate JWT

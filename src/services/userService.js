@@ -1,5 +1,8 @@
 
 const prisma = require("../config/prisma");
+const {
+  ValidationError,
+} = require("../utils/AppError");
 
 // ======================================
 // GET ALL USERS
@@ -35,7 +38,7 @@ const getUserById = async (id) => {
   const userId = Number(id);
 
   if (!id || !Number.isInteger(userId) || userId <= 0) {
-    throw new Error("Valid user ID is required");
+    throw new ValidationError("Valid user ID is required");
   }
 
   const user = await prisma.users.findUnique({

@@ -1,4 +1,8 @@
 const prisma = require("../config/prisma");
+const {
+  NotFoundError,
+  ValidationError,
+} = require("../utils/AppError");
 
 // =========================
 // CREATE CATEGORY
@@ -6,7 +10,7 @@ const prisma = require("../config/prisma");
 
 const createCategory = async (data) => {
   if (!data.name) {
-    throw new Error("Category name is required");
+    throw new ValidationError("Category name is required");
   }
 
   const category = await prisma.categories.create({
@@ -59,7 +63,7 @@ const getCategoryById = async (id) => {
   });
 
   if (!category) {
-    throw new Error("Category not found");
+    throw new NotFoundError("Category not found");
   }
 
   return category;
@@ -79,7 +83,7 @@ const updateCategory = async (id, data) => {
   });
 
   if (!existingCategory) {
-    throw new Error("Category not found");
+    throw new NotFoundError("Category not found");
   }
 
   const category = await prisma.categories.update({
@@ -110,7 +114,7 @@ const deleteCategory = async (id) => {
   });
 
   if (!existingCategory) {
-    throw new Error("Category not found");
+    throw new NotFoundError("Category not found");
   }
 
   const category = await prisma.categories.update({

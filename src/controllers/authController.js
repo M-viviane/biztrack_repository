@@ -1,69 +1,31 @@
 const authService = require("../services/authService");
 
-// ===============================
+// No try/catch: Express 5 sends thrown errors to the global error handler.
+// The body is already checked by Zod (src/validators/authvalidator.js).
+
 // REGISTER
-// ===============================
 const register = async (req, res) => {
-  try {
-    const { name, email, password } = req.body;
+  const { name, email, password } = req.body;
 
-    // Validate required fields
-    if (!name || !email || !password) {
-      return res.status(400).json({
-        message: "Name, email and password are required"
-      });
-    }
+  const user = await authService.registerUser({ name, email, password });
 
-    // Register user
-    const user = await authService.registerUser({
-      name,
-      email,
-      password
+  res.status(201).json({
+     data: user 
     });
-
-    res.status(201).json({
-      message: "User registered successfully",
-      data: user
-    });
-  } catch (error) {
-    res.status(400).json({
-      message: error.message
-    });
-  }
 };
 
-// ===============================
 // LOGIN
-// ===============================
 const login = async (req, res) => {
-  try {
-    const { email, password } = req.body;
+  const { email, password } = req.body;
 
-    // Validate required fields
-    if (!email || !password) {
-      return res.status(400).json({
-        message: "Email and password are required"
-      });
-    }
+  const result = await authService.loginUser({ email, password });
 
-    // Login user
-    const result = await authService.loginUser({
-      email,
-      password
-    });
-
-    res.status(200).json({
-      message: "Login successful",
-      data: result
-    });
-  } catch (error) {
-    res.status(401).json({
-      message: error.message
-    });
-  }
+  res.status(200).json({ 
+    data: result 
+  });
 };
 
 module.exports = {
   register,
-  login
+  login,
 };

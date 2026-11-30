@@ -153,4 +153,13 @@ app.use("/api/auth", authRoutes);
 
 app.use("/api/admin", adminRoutes);
 
+// ========================================
+// ERROR HANDLING (must stay last)
+// ========================================
+
+const { errorHandler, notFoundHandler } = require("./middleware/errorHandler");
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
 module.exports = app;

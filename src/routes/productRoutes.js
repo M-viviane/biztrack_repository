@@ -5,6 +5,11 @@ const router = express.Router();
 const productController = require("../controllers/productController");
 const authMiddleware = require("../middleware/authMiddleware");
 const roleMiddleware = require("../middleware/roleMiddleware");
+const validate = require("../middleware/validator");
+const {
+  createProductSchema,
+  updateProductSchema,
+} = require("../validators/productvalidator");
 
 // GET ALL PRODUCTS
 // ADMIN, MANAGER and STAFF can view products
@@ -30,6 +35,7 @@ router.post(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
+  validate(createProductSchema),
   productController.createProduct
 );
 
@@ -39,6 +45,7 @@ router.put(
   "/:id",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
+  validate(updateProductSchema),
   productController.updateProduct
 );
 

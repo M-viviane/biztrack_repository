@@ -1,15 +1,21 @@
+const { ValidationError } = require("../utils/AppError");
+
+// Validates req.body with a Zod schema.
+// On failure, passes a ValidationError (400) to the global error handler.
 const validate = (schema) => {
   return (req, res, next) => {
-    const result = schema.safeParse(req.body);
+    const result = schema.safeParse(req.body ?? {});
 
     if (!result.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: result.error.issues.map((issue) => ({
-          field: issue.path.join("."),
-          message: issue.message,
-        })),
-      });
+      return next(
+        new ValidationError(
+          "Validation failed",
+          result.error.issues.map((issue) => ({
+            field: issue.path.join("."),
+            message: issue.message,
+          }))
+        )
+      );
     }
 
     req.body = result.data;

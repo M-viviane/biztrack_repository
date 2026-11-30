@@ -1,5 +1,10 @@
 
 const prisma = require("../config/prisma");
+const {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+} = require("../utils/AppError");
 
 // ======================================
 // CREATE PURCHASE
@@ -7,16 +12,16 @@ const prisma = require("../config/prisma");
 const createPurchase = async ({ supplierId, userId, items }) => {
   // Supplier and user are required
   if (!supplierId) {
-    throw new Error("Supplier is required");
+    throw new ValidationError("Supplier is required");
   }
 
   if (!userId) {
-    throw new Error("User is required");
+    throw new ValidationError("User is required");
   }
 
   // Purchase must contain at least one item
   if (!Array.isArray(items) || items.length === 0) {
-    throw new Error("Purchase must contain at least one item");
+    throw new ValidationError("Purchase must contain at least one item");
   }
 
   return await prisma.$transaction(async (tx) => {
@@ -36,7 +41,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
         !Number.isFinite(unitCost) ||
         unitCost < 0
       ) {
-        throw new Error("Invalid purchase item");
+        throw new ValidationError("Invalid purchase item");
       }
 
       const product = await tx.product.findUnique({
@@ -44,11 +49,11 @@ const createPurchase = async ({ supplierId, userId, items }) => {
       });
 
       if (!product) {
-        throw new Error(`Product ${productId} not found`);
+        throw new NotFoundError(`Product ${productId} not found`);
       }
 
       if (!product.isActive) {
-        throw new Error(
+        throw new ConflictError(
           `Product ${productId} is inactive and cannot be purchased`
         );
       }
@@ -62,7 +67,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     });
 
     if (!supplier) {
-      throw new Error("Supplier not found");
+      throw new NotFoundError("Supplier not found");
     }
 
     // Verify that the user exists
@@ -71,7 +76,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     });
 
     if (!user) {
-      throw new Error("User not found");
+      throw new NotFoundError("User not found");
     }
 
     // Create the purchase and include supplier and user information
@@ -119,7 +124,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
       });
 
       // Increase inventory
-      await tx.Inventory.upsert({
+      await tx.inventory.upsert({
         where: { productId },
         update: {
           quantity: {
@@ -133,7 +138,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
       });
 
       // Record stock movement
-      await tx.InventoryMovement.create({
+      await tx.inventoryMovement.create({
         data: {
           productId,
           quantity,
@@ -188,7 +193,7 @@ const getPurchaseById = async (id) => {
   const purchaseId = Number(id);
 
   if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new Error("Invalid purchase ID");
+    throw new ValidationError("Invalid purchase ID");
   }
 
   const purchase = await prisma.purchases.findUnique({
@@ -220,7 +225,7 @@ const getPurchaseById = async (id) => {
   });
 
   if (!purchase) {
-    throw new Error("Purchase not found");
+    throw new NotFoundError("Purchase not found");
   }
 
   return purchase;
@@ -233,7 +238,7 @@ const updatePurchase = async (id, data) => {
   const purchaseId = Number(id);
 
   if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new Error("Invalid purchase ID");
+    throw new ValidationError("Invalid purchase ID");
   }
 
   const purchase = await prisma.purchases.findUnique({
@@ -241,15 +246,15 @@ const updatePurchase = async (id, data) => {
   });
 
   if (!purchase) {
-    throw new Error("Purchase not found");
+    throw new NotFoundError("Purchase not found");
   }
 
   if (!data.supplierId) {
-    throw new Error("Supplier is required");
+    throw new ValidationError("Supplier is required");
   }
 
   if (!data.userId) {
-    throw new Error("User is required");
+    throw new ValidationError("User is required");
   }
 
   // Verify supplier and user exist
@@ -258,7 +263,7 @@ const updatePurchase = async (id, data) => {
   });
 
   if (!supplier) {
-    throw new Error("Supplier not found");
+    throw new NotFoundError("Supplier not found");
   }
 
   const user = await prisma.users.findUnique({
@@ -266,7 +271,7 @@ const updatePurchase = async (id, data) => {
   });
 
   if (!user) {
-    throw new Error("User not found");
+    throw new NotFoundError("User not found");
   }
 
   return await prisma.purchases.update({
@@ -302,7 +307,7 @@ const deletePurchase = async (id) => {
   const purchaseId = Number(id);
 
   if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new Error("Invalid purchase ID");
+    throw new ValidationError("Invalid purchase ID");
   }
 
   const purchase = await prisma.purchases.findUnique({
@@ -310,7 +315,7 @@ const deletePurchase = async (id) => {
   });
 
   if (!purchase) {
-    throw new Error("Purchase not found");
+    throw new NotFoundError("Purchase not found");
   }
 
   return await prisma.$transaction(async (tx) => {

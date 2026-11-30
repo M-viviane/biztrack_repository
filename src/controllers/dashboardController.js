@@ -1,21 +1,13 @@
 const dashboardService = require("../services/dashboardService");
 
+// No try/catch: Express 5 sends thrown errors to the global error handler.
+
 const getDashboard = async (req, res) => {
-  try {
-    const dashboard = await dashboardService.getDashboard();
+  const dashboard = await dashboardService.getDashboard();
 
-    res.status(200).json({
-      message: "Dashboard data retrieved successfully",
-      dashboard,
+  res.status(200).json({
+     data: dashboard 
     });
-  } catch (error) {
-    console.error("Dashboard error:", error);
-
-    res.status(500).json({
-      message: "Failed to retrieve dashboard data",
-      error: error.message,
-    });
-  }
 };
 
 module.exports = {
