@@ -1,18 +1,12 @@
 const prisma = require("../config/prisma");
-const {
-  NotFoundError,
-  ValidationError,
-} = require("../utils/AppError");
+const { NotFoundError } = require("../utils/AppError");
 
 // CREATE SUPPLIER
+// Input is already checked by Zod (src/validators/suppliervalidator.js).
 const createSupplier = async ({ name, phone, email, address }) => {
-  if (!name || !name.trim()) {
-    throw new ValidationError("Supplier name is required");
-  }
-
   return await prisma.suppliers.create({
     data: {
-      name: name.trim(),
+      name,
       phone,
       email,
       address,

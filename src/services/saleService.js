@@ -3,23 +3,19 @@ const {
   ConflictError,
   NotFoundError,
   UnauthorizedError,
-  ValidationError,
 } = require("../utils/AppError");
 
 // =========================
 // CREATE SALE
 // =========================
 // userId must be the logged-in user's id (req.user.id), never a value
-// from the request body.
+// from the request body. items are already checked by Zod (at least one,
+// each with a positive integer productId and quantity).
 const createSale = async ({ userId, items }) => {
   const sellerId = Number(userId);
 
   if (!Number.isInteger(sellerId) || sellerId <= 0) {
     throw new UnauthorizedError("A logged-in user is required to record a sale");
-  }
-
-  if (!items || !Array.isArray(items) || items.length === 0) {
-    throw new ValidationError("Sale must contain at least one item");
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -29,14 +25,6 @@ const createSale = async ({ userId, items }) => {
     for (const item of items) {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
-
-      if (!productId || !quantity) {
-        throw new ValidationError("productId and quantity are required");
-      }
-
-      if (quantity <= 0) {
-        throw new ValidationError("Quantity must be greater than 0");
-      }
 
       const product = await tx.product.findUnique({
         where: {

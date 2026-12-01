@@ -1,5 +1,4 @@
 const userService = require("../services/userService");
-const parseId = require("../utils/parseId");
 const { NotFoundError } = require("../utils/AppError");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
@@ -13,7 +12,7 @@ const getAllUsers = async (req, res) => {
 
 // GET USER BY ID
 const getUserById = async (req, res) => {
-  const user = await userService.getUserById(parseId(req.params.id));
+  const user = await userService.getUserById(req.params.id);
 
   if (!user) {
     throw new NotFoundError("User not found");

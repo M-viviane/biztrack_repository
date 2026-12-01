@@ -1,5 +1,4 @@
 const expenseService = require("../services/expenseService");
-const parseId = require("../utils/parseId");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 
@@ -23,7 +22,7 @@ const getExpenses = async (req, res) => {
 
 // GET BY ID
 const getExpenseById = async (req, res) => {
-  const expense = await expenseService.getExpenseById(parseId(req.params.id));
+  const expense = await expenseService.getExpenseById(req.params.id);
 
   res.status(200).json({
      data: expense 
@@ -33,7 +32,7 @@ const getExpenseById = async (req, res) => {
 // UPDATE
 const updateExpense = async (req, res) => {
   const expense = await expenseService.updateExpense(
-    parseId(req.params.id),
+    req.params.id,
     req.body
   );
 
@@ -44,7 +43,7 @@ const updateExpense = async (req, res) => {
 
 // DELETE
 const deleteExpense = async (req, res) => {
-  const expense = await expenseService.deleteExpense(parseId(req.params.id));
+  const expense = await expenseService.deleteExpense(req.params.id);
 
   res.status(200).json({
      data: expense 

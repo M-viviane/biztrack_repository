@@ -6,10 +6,9 @@ const productController = require("../controllers/productController");
 const authMiddleware = require("../middleware/authMiddleware");
 const roleMiddleware = require("../middleware/roleMiddleware");
 const validate = require("../middleware/validator");
-const {
-  createProductSchema,
-  updateProductSchema,
-} = require("../validators/productvalidator");
+const { productRequests } = require("../validators/productvalidator");
+
+// Order on every route: login -> role -> input check -> controller.
 
 // GET ALL PRODUCTS
 // ADMIN, MANAGER and STAFF can view products
@@ -26,6 +25,7 @@ router.get(
   "/:id",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(productRequests.byId),
   productController.getProductById
 );
 
@@ -35,7 +35,7 @@ router.post(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
-  validate(createProductSchema),
+  validate(productRequests.create),
   productController.createProduct
 );
 
@@ -45,7 +45,7 @@ router.put(
   "/:id",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
-  validate(updateProductSchema),
+  validate(productRequests.update),
   productController.updateProduct
 );
 
@@ -55,6 +55,7 @@ router.delete(
   "/:id",
   authMiddleware,
   roleMiddleware("ADMIN"),
+  validate(productRequests.byId),
   productController.deleteProduct
 );
 
@@ -64,6 +65,7 @@ router.patch(
   "/:id/restore",
   authMiddleware,
   roleMiddleware("ADMIN"),
+  validate(productRequests.byId),
   productController.restoreProduct
 );
 

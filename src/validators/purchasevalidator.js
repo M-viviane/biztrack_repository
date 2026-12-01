@@ -1,10 +1,5 @@
 const { z } = require("zod");
-
-const positiveInt = (field) =>
-  z.coerce
-    .number()
-    .int(`${field} must be an integer`)
-    .positive(`${field} must be greater than 0`);
+const { positiveInt, idParams } = require("./common");
 
 const createPurchaseSchema = z.object({
   supplierId: positiveInt("supplierId"),
@@ -13,10 +8,9 @@ const createPurchaseSchema = z.object({
     .array(
       z.object({
         productId: positiveInt("productId"),
-        quantity: positiveInt("quantity"),
+        quantity: positiveInt("Quantity"),
         unitCost: z.coerce
-          .number()
-          .finite()
+          .number({ message: "unitCost must be a number" })
           .min(0, "unitCost cannot be negative"),
       })
     )
@@ -28,7 +22,15 @@ const updatePurchaseSchema = z.object({
   userId: positiveInt("userId"),
 });
 
+// Ready to pass to validate()
+const purchaseRequests = {
+  create: { body: createPurchaseSchema },
+  update: { params: idParams(), body: updatePurchaseSchema },
+  byId: { params: idParams() },
+};
+
 module.exports = {
   createPurchaseSchema,
   updatePurchaseSchema,
+  purchaseRequests,
 };

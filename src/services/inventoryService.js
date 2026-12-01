@@ -2,23 +2,15 @@ const prisma = require("../config/prisma");
 const {
   ConflictError,
   NotFoundError,
-  ValidationError,
 } = require("../utils/AppError");
 
 // =========================
 // STOCK IN
 // =========================
+// productId and quantity are already positive integers (checked by Zod).
 const stockIn = async ({ productId, quantity, reference }) => {
-  if (!productId || !quantity) {
-    throw new ValidationError("productId and quantity are required");
-  }
-
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
-
-  if (quantityNumber <= 0) {
-    throw new ValidationError("Quantity must be greater than 0");
-  }
 
   // Check if product exists
   const product = await prisma.product.findUnique({
@@ -74,15 +66,8 @@ const stockIn = async ({ productId, quantity, reference }) => {
 // =========================
 // STOCK OUT
 // =========================
+// productId and quantity are already positive integers (checked by Zod).
 const stockOut = async ({ productId, quantity, reference }) => {
-  if (!productId) {
-    throw new ValidationError("Product ID is required");
-  }
-
-  if (!quantity || Number(quantity) <= 0) {
-    throw new ValidationError("Quantity must be greater than 0");
-  }
-
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
 

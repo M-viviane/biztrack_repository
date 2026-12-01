@@ -2,7 +2,7 @@ const express = require("express");
 
 const router = express.Router();
 const validate = require("../middleware/validator");
-const { registerSchema, loginSchema } = require("../validators/authvalidator");
+const { authRequests } = require("../validators/authvalidator");
 
 const authController = require("../controllers/authController");
 
@@ -15,10 +15,10 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 // ===============================
 
 // Register
-router.post("/register", validate(registerSchema), authController.register);
+router.post("/register", validate(authRequests.register), authController.register);
 
 // Login
-router.post("/login", validate(loginSchema), authController.login);
+router.post("/login", validate(authRequests.login), authController.login);
 
 
 // ===============================

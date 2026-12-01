@@ -1,5 +1,6 @@
 const { z } = require("zod");
 
+// No role field: new users always get STAFF (unknown fields are stripped).
 const registerSchema = z.object({
   name: z
     .string()
@@ -7,7 +8,10 @@ const registerSchema = z.object({
     .min(1, "Name is required")
     .max(100, "Name must not exceed 100 characters"),
   email: z.string().trim().toLowerCase().email("Email is not valid"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .max(72, "Password must not exceed 72 characters"), // bcrypt limit
 });
 
 const loginSchema = z.object({
@@ -15,7 +19,14 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+// Ready to pass to validate()
+const authRequests = {
+  register: { body: registerSchema },
+  login: { body: loginSchema },
+};
+
 module.exports = {
   registerSchema,
   loginSchema,
+  authRequests,
 };

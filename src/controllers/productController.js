@@ -1,6 +1,5 @@
 const productService = require("../services/productService");
 const { NotFoundError } = require("../utils/AppError");
-const parseId = require("../utils/parseId");
 
 // No try/catch here: Express 5 forwards errors thrown in async handlers
 // to the global error handler (src/middleware/errorHandler.js).
@@ -28,7 +27,7 @@ const getProducts = async (req, res) => {
 
 // GET - Get one product
 const getProductById = async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = req.params.id;
 
   // Admins can also see retired products (isActive: false),
   // so they can look one up before restoring it.
@@ -46,7 +45,7 @@ const getProductById = async (req, res) => {
 
 // PUT - Update product
 const updateProduct = async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = req.params.id;
 
   const product = await productService.updateProduct(id, req.body);
 
@@ -60,7 +59,7 @@ const updateProduct = async (req, res) => {
 
 // DELETE - Retire product (soft delete)
 const deleteProduct = async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = req.params.id;
 
   const product = await productService.deleteProduct(id);
 
@@ -74,7 +73,7 @@ const deleteProduct = async (req, res) => {
 
 // PATCH - Restore a retired product
 const restoreProduct = async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = req.params.id;
 
   const product = await productService.restoreProduct(id);
 

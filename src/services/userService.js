@@ -1,8 +1,5 @@
 
 const prisma = require("../config/prisma");
-const {
-  ValidationError,
-} = require("../utils/AppError");
 
 // ======================================
 // GET ALL USERS
@@ -33,17 +30,11 @@ const getAllUsers = async () => {
 // GET USER BY ID
 // ======================================
 
-// GET USER BY ID
+// id is already a positive integer (checked by Zod in the route).
 const getUserById = async (id) => {
-  const userId = Number(id);
-
-  if (!id || !Number.isInteger(userId) || userId <= 0) {
-    throw new ValidationError("Valid user ID is required");
-  }
-
   const user = await prisma.users.findUnique({
     where: {
-      id: userId,
+      id,
     },
     select: {
       id: true,

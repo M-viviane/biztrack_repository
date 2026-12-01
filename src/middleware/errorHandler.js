@@ -36,6 +36,13 @@ const toAppError = (err) => {
     return new NotFoundError("Record not found");
   }
 
+  // Prisma: foreign key failed, e.g. a product's category_id points to a
+  // row that does not exist. Prisma's own message names tables/constraints,
+  // so it is never sent to the client.
+  if (err.code === "P2003") {
+    return new AppError("Referenced record does not exist.", 400, "BAD_REQUEST");
+  }
+
   // express.json(): the request body is not valid JSON
   if (err.type === "entity.parse.failed") {
     return new ValidationError("Request body is not valid JSON");

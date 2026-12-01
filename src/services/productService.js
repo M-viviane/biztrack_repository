@@ -1,8 +1,40 @@
 const prisma = require("../config/prisma");
-const { ConflictError } = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
+
+// A product may only be put in a category that exists AND is active.
+// - no such category  -> 404
+// - retired category  -> 409 (the database would accept it, because a
+//   soft-deleted row still exists, so it must be checked here)
+// null/undefined means "no category" and is always allowed.
+const checkCategoryIsUsable = async (categoryId) => {
+  if (categoryId === null || categoryId === undefined) {
+    return;
+  }
+
+  const category = await prisma.categories.findUnique({
+    where: { id: Number(categoryId) }
+  });
+
+  if (!category) {
+    throw new NotFoundError(`Category ${categoryId} not found`);
+  }
+
+  if (!category.isActive) {
+    throw new ConflictError(
+      `Category ${categoryId} is inactive and cannot be used`
+    );
+  }
+};
+
+// Missing (null/undefined) -> null; anything else -> a number.
+// Not a truthiness check: a price of 0 must stay 0, not become null.
+const toNumberOrNull = (value) =>
+  value === null || value === undefined ? null : Number(value);
 
 // CREATE PRODUCT
 const createProduct = async (data) => {
+  await checkCategoryIsUsable(data.category_id);
+
   const product = await prisma.product.create({
     data: {
       name: data.name,
@@ -10,12 +42,8 @@ const createProduct = async (data) => {
       category_id: data.category_id
         ? Number(data.category_id)
         : null,
-      cost_price: data.cost_price
-        ? Number(data.cost_price)
-        : null,
-      selling_price: data.selling_price
-        ? Number(data.selling_price)
-        : null,
+      cost_price: toNumberOrNull(data.cost_price),
+      selling_price: toNumberOrNull(data.selling_price),
       unit: data.unit,
       description: data.description,
       isActive: true
@@ -110,6 +138,9 @@ const updateProduct = async (id, data) => {
 
     return existing;
   }
+
+  // Only check the category when it is being changed.
+  await checkCategoryIsUsable(update.category_id);
 
   // One conditional write: the database only updates the row if it is
   // still active at that moment. There is no gap between "check" and

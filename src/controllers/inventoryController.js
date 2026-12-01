@@ -1,5 +1,4 @@
 const inventoryService = require("../services/inventoryService");
-const parseId = require("../utils/parseId");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 // Database work lives in inventoryService, not here.
@@ -43,7 +42,7 @@ const getInventory = async (req, res) => {
 
 // GET INVENTORY BY PRODUCT
 const getInventoryByProduct = async (req, res) => {
-  const productId = parseId(req.params.productId, "productId");
+  const productId = req.params.productId;
 
   const inventory = await inventoryService.getInventoryByProduct(productId);
 
@@ -63,7 +62,7 @@ const getMovements = async (req, res) => {
 
 // GET MOVEMENTS BY PRODUCT
 const getMovementsByProduct = async (req, res) => {
-  const productId = parseId(req.params.productId, "productId");
+  const productId = req.params.productId;
 
   const movements = await inventoryService.getMovementsByProduct(productId);
 

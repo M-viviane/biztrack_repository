@@ -10,6 +10,7 @@ const path = require("node:path");
 // ---- Fake Prisma client -------------------------------------------------
 let products;
 let calls;
+let categories;
 
 const fakeProductModel = {
   // Like the real database: every condition in `where` must match
@@ -47,6 +48,16 @@ const fakeProductModel = {
     calls.push({ method: "delete", args });
     throw new Error("delete must not be used for products");
   },
+  create: async ({ data }) => {
+    calls.push({ method: "create", data });
+    const product = { id: products.length + 1, ...data };
+    products.push(product);
+    return product;
+  },
+};
+
+const fakeCategoryModel = {
+  findUnique: async ({ where }) => categories.find((c) => c.id === where.id) || null,
 };
 
 // Sales tables: remember what was saved so tests can check it.
@@ -80,6 +91,7 @@ const fakeMovementModel = {
 
 const fakeModels = {
   product: fakeProductModel,
+  categories: fakeCategoryModel,
   inventory: fakeInventoryModel,
   inventoryMovement: fakeMovementModel,
   sales: fakeSalesModel,
@@ -119,6 +131,36 @@ const callController = async (handler, req, res) => {
   }
 };
 
+// Runs a real product route (input check + controller), skipping only the
+// login and role middleware, so tests see what the route really does.
+const productRouter = require("../src/routes/productRoutes");
+const runProductRoute = async (method, routePath, req) => {
+  const layer = productRouter.stack.find(
+    (l) => l.route && l.route.path === routePath && l.route.methods[method]
+  );
+  const handlers = layer.route.stack.slice(2).map((l) => l.handle);
+  const res = fakeRes();
+
+  for (const handler of handlers) {
+    let passedOn = false;
+    let error;
+    try {
+      await handler(req, res, (err) => {
+        passedOn = true;
+        error = err;
+      });
+    } catch (thrown) {
+      error = thrown;
+    }
+    if (error) {
+      errorHandler(error, req, res, () => {});
+      return res;
+    }
+    if (!passedOn) return res; // handler answered
+  }
+  return res;
+};
+
 // Minimal stand-in for Express's res object.
 const fakeRes = () => {
   const res = { statusCode: null, body: null, headersSent: false };
@@ -149,6 +191,11 @@ beforeEach(() => {
     { id: 2, name: "Retired soap", isActive: false, selling_price: 500 },
   ];
   calls = [];
+  categories = [
+    { id: 3, name: "Soaps", isActive: true },
+    { id: 4, name: "Gels", isActive: true },
+    { id: 5, name: "Retired", isActive: false },
+  ];
   savedSales = [];
 });
 
@@ -180,10 +227,10 @@ test("DELETE returns 404 for an unknown id", async () => {
 });
 
 test("DELETE returns 400 for an id that is not a number", async () => {
-  const res = fakeRes();
-  await callController(productController.deleteProduct, { params: { id: "abc" } }, res);
+  const res = await runProductRoute("delete", "/:id", { params: { id: "abc" } });
 
   assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error.code, "VALIDATION_ERROR");
   assert.equal(calls.length, 0);
 });
 
@@ -284,10 +331,10 @@ test("PATCH restore returns 404 for an unknown id", async () => {
 });
 
 test("PATCH restore returns 400 for an id that is not a number", async () => {
-  const res = fakeRes();
-  await callController(productController.restoreProduct, { params: { id: "abc" } }, res);
+  const res = await runProductRoute("patch", "/:id/restore", { params: { id: "abc" } });
 
   assert.equal(res.statusCode, 400);
+  assert.equal(calls.length, 0);
 });
 
 test("full cycle: retire -> blocked -> restore -> usable again", async () => {
@@ -314,8 +361,8 @@ test("restore route is PATCH /:id/restore and is protected", () => {
 
   assert.ok(layer, "route /:id/restore exists");
   assert.equal(layer.route.methods.patch, true);
-  // auth middleware + role middleware + controller
-  assert.equal(layer.route.stack.length, 3);
+  // auth middleware + role middleware + input check + controller
+  assert.equal(layer.route.stack.length, 4);
 });
 
 // ---- Review fix 1: no race between "check retired" and "update" ---------
@@ -383,6 +430,67 @@ test("PUT accepts a price of 0 and stores 0, not null", async () => {
 
   assert.equal(product.selling_price, 0);
   assert.equal(product.cost_price, 0);
+});
+
+// ---- Zero prices on create (0 is falsy, but it is a real price) ----------
+test("createProduct stores a price of 0 as 0, not null", async () => {
+  const product = await productService.createProduct({
+    name: "Free sample",
+    sku: "FREE-1",
+    category_id: 3,
+    cost_price: 0,
+    selling_price: "0", // sent as text
+  });
+
+  assert.equal(product.cost_price, 0);
+  assert.equal(product.selling_price, 0);
+  assert.deepEqual(
+    { cost: calls[0].data.cost_price, sell: calls[0].data.selling_price },
+    { cost: 0, sell: 0 }
+  );
+});
+
+test("createProduct still stores a missing price as null", async () => {
+  const product = await productService.createProduct({
+    name: "No price yet",
+    sku: "NOPRICE-1",
+  });
+
+  assert.equal(product.cost_price, null);
+  assert.equal(product.selling_price, null);
+});
+
+test("POST /api/products with zero prices returns them as 0", async () => {
+  const res = await runProductRoute("post", "/", {
+    body: {
+      name: "Free sample",
+      sku: "FREE-2",
+      category_id: 3,
+      cost_price: 0,
+      selling_price: 0,
+    },
+  });
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.data.cost_price, 0);
+  assert.equal(res.body.data.selling_price, 0);
+});
+
+test("a product created with selling price 0 can be sold (it is not 'unset')", async () => {
+  const product = await productService.createProduct({
+    name: "Free sample",
+    sku: "FREE-3",
+    category_id: 3,
+    cost_price: 0,
+    selling_price: 0,
+  });
+
+  const sale = await saleService.createSale({
+    userId: 5,
+    items: [{ productId: product.id, quantity: 2 }],
+  });
+
+  assert.equal(sale.total_amount, 0);
 });
 
 test("PUT converts number fields sent as text", async () => {
@@ -453,13 +561,33 @@ test("createSale without a user id is rejected and saves nothing", async () => {
 
 // ---- Review item 5: GET /api/products/:id -------------------------------
 test("GET returns 400 for an id that is not a number", async () => {
-  const res = fakeRes();
-  await callController(productController.getProductById, 
-    { params: { id: "abc" }, user: { role: "ADMIN" } },
-    res
-  );
+  const res = await runProductRoute("get", "/:id", {
+    params: { id: "abc" },
+    user: { role: "ADMIN" },
+  });
 
   assert.equal(res.statusCode, 400);
+});
+
+test("GET through the route turns the id into a number and finds the product", async () => {
+  const res = await runProductRoute("get", "/:id", {
+    params: { id: "1" },
+    user: { role: "STAFF" },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.data.id, 1);
+});
+
+test("PUT through the route drops unknown fields such as isActive", async () => {
+  const res = await runProductRoute("put", "/:id", {
+    params: { id: "1" },
+    body: { name: "Clean soap", isActive: false, hacker: true },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(calls[0].data, { name: "Clean soap" });
+  assert.equal(products[0].isActive, true);
 });
 
 test("GET lets an ADMIN look up a retired product", async () => {
@@ -571,4 +699,88 @@ test("server.js reads PORT from the environment", () => {
   // Either process.env.PORT or the validated env.PORT (src/config/env.js).
   assert.match(server, /env\.PORT/);
   assert.doesNotMatch(server, /listen\(5000/);
+});
+
+// ---- Product category must exist and be active -------------------------
+const newProduct = {
+  name: "Mint soap",
+  sku: "SOAP-2",
+  cost_price: "100",
+  selling_price: "200",
+};
+
+test("POST with a category that does not exist is 404 and saves nothing", async () => {
+  const res = await runProductRoute("post", "/", {
+    body: { ...newProduct, category_id: "99" },
+  });
+
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.body.error.code, "NOT_FOUND");
+  assert.equal(res.body.error.message, "Category 99 not found");
+  assert.equal(calls.length, 0);
+});
+
+test("POST with a retired category is 409 and saves nothing", async () => {
+  const res = await runProductRoute("post", "/", {
+    body: { ...newProduct, category_id: 5 },
+  });
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.error.code, "CONFLICT");
+  assert.match(res.body.error.message, /Category 5 is inactive/);
+  assert.equal(calls.length, 0);
+});
+
+test("POST with an active category creates the product", async () => {
+  const res = await runProductRoute("post", "/", {
+    body: { ...newProduct, category_id: 3 },
+  });
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.data.category_id, 3);
+  assert.equal(calls[0].method, "create");
+});
+
+test("PUT moving a product to a category that does not exist is 404", async () => {
+  const res = await runProductRoute("put", "/:id", {
+    params: { id: "1" },
+    body: { category_id: 99 },
+  });
+
+  assert.equal(res.statusCode, 404);
+  assert.equal(calls.length, 0);
+  assert.equal(products[0].category_id, 3); // unchanged
+});
+
+test("PUT moving a product to a retired category is 409", async () => {
+  const res = await runProductRoute("put", "/:id", {
+    params: { id: "1" },
+    body: { category_id: 5 },
+  });
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(calls.length, 0);
+  assert.equal(products[0].category_id, 3); // unchanged
+});
+
+test("PUT without category_id still works when the current category was retired", async () => {
+  categories.find((c) => c.id === 3).isActive = false; // product 1's category
+
+  const res = await runProductRoute("put", "/:id", {
+    params: { id: "1" },
+    body: { name: "Renamed soap" },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.data.name, "Renamed soap");
+});
+
+test("PUT with category_id null clears the category without a lookup", async () => {
+  const res = await runProductRoute("put", "/:id", {
+    params: { id: "1" },
+    body: { category_id: null },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.data.category_id, null);
 });

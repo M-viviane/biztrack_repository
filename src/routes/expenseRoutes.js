@@ -1,38 +1,52 @@
 const express = require("express");
 
 const router = express.Router();
-const validate = require("../middleware/validator");
-const { createExpenseSchema, updateExpenseSchema } = require("../validators/expensevalidator");
 
 const expenseController = require("../controllers/expenseController");
 const authMiddleware = require("../middleware/authMiddleware");
 const roleMiddleware = require("../middleware/roleMiddleware");
+const validate = require("../middleware/validator");
+const { expenseRequests } = require("../validators/expensevalidator");
 
-router.post("/", 
-    authMiddleware,
-    roleMiddleware("ADMIN","MANAGER"),
-    validate(createExpenseSchema),
-    expenseController.createExpense);
+// Order on every route: login -> role -> input check -> controller.
 
-router.get("/", 
-    authMiddleware,
-    roleMiddleware("ADMIN","MANAGER"),
-    expenseController.getExpenses);
+router.post(
+  "/",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(expenseRequests.create),
+  expenseController.createExpense
+);
 
-router.get("/:id", 
-    authMiddleware,
-    roleMiddleware("ADMIN","MANAGER"),
-    expenseController.getExpenseById);
+router.get(
+  "/",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  expenseController.getExpenses
+);
 
-router.put("/:id", 
-    authMiddleware,
-    roleMiddleware("ADMIN","MANAGER"),
-    validate(updateExpenseSchema),
-    expenseController.updateExpense);
+router.get(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(expenseRequests.byId),
+  expenseController.getExpenseById
+);
 
-router.delete("/:id", 
-    authMiddleware,
-    roleMiddleware("ADMIN"),
-    expenseController.deleteExpense);
+router.put(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(expenseRequests.update),
+  expenseController.updateExpense
+);
+
+router.delete(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN"),
+  validate(expenseRequests.byId),
+  expenseController.deleteExpense
+);
 
 module.exports = router;

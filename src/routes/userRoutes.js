@@ -1,29 +1,30 @@
-
 const express = require("express");
+
 const router = express.Router();
 
-const {
-  getAllUsers,
-  getUserById,
-} = require("../controllers/userController");
-
+const userController = require("../controllers/userController");
 const authMiddleware = require("../middleware/authMiddleware");
 const roleMiddleware = require("../middleware/roleMiddleware");
+const validate = require("../middleware/validator");
+const { userRequests } = require("../validators/uservalidator");
 
-// Only authenticated Admins can list or view users
+// Order on every route: login -> role -> input check -> controller.
+
+// GET ALL USERS (ADMIN only)
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN"),
-  getAllUsers
+  userController.getAllUsers
 );
 
+// GET USER BY ID (ADMIN only)
 router.get(
   "/:id",
   authMiddleware,
   roleMiddleware("ADMIN"),
-  getUserById
+  validate(userRequests.byId),
+  userController.getUserById
 );
 
 module.exports = router;
-

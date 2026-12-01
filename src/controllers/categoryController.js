@@ -1,5 +1,4 @@
 const categoryService = require("../services/categoryService");
-const parseId = require("../utils/parseId");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 
@@ -19,7 +18,7 @@ const getCategories = async (req, res) => {
 
 // GET CATEGORY BY ID
 const getCategoryById = async (req, res) => {
-  const category = await categoryService.getCategoryById(parseId(req.params.id));
+  const category = await categoryService.getCategoryById(req.params.id);
 
   res.status(200).json({ data: category });
 };
@@ -27,7 +26,7 @@ const getCategoryById = async (req, res) => {
 // UPDATE CATEGORY
 const updateCategory = async (req, res) => {
   const category = await categoryService.updateCategory(
-    parseId(req.params.id),
+    req.params.id,
     req.body
   );
 
@@ -36,7 +35,7 @@ const updateCategory = async (req, res) => {
 
 // DELETE CATEGORY (soft delete)
 const deleteCategory = async (req, res) => {
-  const category = await categoryService.deleteCategory(parseId(req.params.id));
+  const category = await categoryService.deleteCategory(req.params.id);
 
   res.status(200).json({ data: category });
 };

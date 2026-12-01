@@ -1,23 +1,26 @@
 const { z } = require("zod");
+const { positiveInt, idParams } = require("./common");
 
-// The seller is taken from the login token, so there is no userId here.
+// The seller is taken from the login token, so there is no userId here
+// (a userId sent in the body is stripped).
 const createSaleSchema = z.object({
   items: z
     .array(
       z.object({
-        productId: z.coerce
-          .number()
-          .int("productId must be an integer")
-          .positive("productId must be greater than 0"),
-        quantity: z.coerce
-          .number()
-          .int("Quantity must be an integer")
-          .positive("Quantity must be greater than 0"),
+        productId: positiveInt("productId"),
+        quantity: positiveInt("Quantity"),
       })
     )
     .min(1, "Sale must contain at least one item"),
 });
 
+// Ready to pass to validate()
+const saleRequests = {
+  create: { body: createSaleSchema },
+  byId: { params: idParams() },
+};
+
 module.exports = {
   createSaleSchema,
+  saleRequests,
 };

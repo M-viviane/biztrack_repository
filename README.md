@@ -182,6 +182,10 @@ curl -X POST http://localhost:5000/api/sales \
 | GET    | `/api/suppliers/:id`                          | Everyone           |
 | POST   | `/api/suppliers`                              | ADMIN, MANAGER     |
 | GET    | `/api/category`                               | ADMIN, MANAGER     |
+| GET    | `/api/category/:id`                           | ADMIN, MANAGER     |
+| POST   | `/api/category`                               | ADMIN, MANAGER     |
+| PUT    | `/api/category/:id`                           | ADMIN, MANAGER     |
+| DELETE | `/api/category/:id`                           | ADMIN              |
 | GET    | `/api/purchase`                               | Everyone           |
 | GET    | `/api/purchase/:id`                           | Everyone           |
 | POST   | `/api/purchase`                               | ADMIN, MANAGER     |
@@ -219,6 +223,10 @@ so past sales and purchases still point to it.
   is still allowed, to write off what is left.
 - An ADMIN can bring one back with `PATCH /api/products/:id/restore`.
 
+Categories work the same way: `DELETE /api/category/:id` retires one
+(`isActive = false`) and keeps the row. A retired category answers **404**
+to `GET`, `PUT` and `DELETE`. Category responses list only active products.
+
 ### Responses and errors
 
 A successful response puts the result under `data`:
@@ -234,7 +242,9 @@ A failed response always has the same shape:
   "error": {
     "code": "VALIDATION_ERROR",
     "message": "Validation failed",
-    "details": [{ "field": "selling_price", "message": "Selling price cannot be negative" }]
+    "details": [
+      { "location": "body", "field": "selling_price", "message": "Selling price cannot be negative" }
+    ]
   }
 }
 ```
@@ -259,6 +269,41 @@ help with debugging.
 handlers to `src/middleware/errorHandler.js`, so controllers do not need
 `try/catch`.
 
+### Input validation
+
+Every request is checked with [Zod](https://zod.dev) **before** it reaches a
+controller, so services only ever receive valid data.
+
+- **URL ids** (`:id`, `:productId`) must be plain positive integers: `5` is
+  fine; `0`, `-1`, `1.5`, `05`, `1e3` and `abc` get **400**.
+- **Bodies** must match the schema for that endpoint. Numbers sent as text
+  (`"12"`) are turned into numbers, and text is trimmed.
+- **Unknown fields are dropped.** For example `isActive` on a product,
+  `role` on register and `userId` on a sale are ignored, not saved.
+- All problems are reported at once. Each entry in `details` says where it
+  is (`params`, `query` or `body`), which field, and what is wrong.
+
+**For developers:** schemas live in `src/validators/`, one file per resource.
+Each file exports ready-made sets for `validate()`:
+
+```js
+// src/routes/productRoutes.js
+router.put(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(productRequests.update), // { params: idParams(), body: updateProductSchema }
+  productController.updateProduct
+);
+```
+
+`validate()` accepts any of `{ body, params, query }`. Put it after the login
+and role checks, so an unauthenticated caller gets 401/403, not a list of
+field errors. Services should not repeat these checks; they only enforce
+rules that need the database (not found, retired product, not enough stock,
+duplicate email). Tests fail if a route with a URL parameter or a body has
+no validation.
+
 ## Project structure
 
 ```
@@ -274,7 +319,7 @@ src/
   middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler
   controllers/        read the request, send the response
   services/           business rules and database work
-  validators/         Zod schemas for request bodies
+  validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, AppError classes)
 test/                 automated tests (*.test.js)
 ```

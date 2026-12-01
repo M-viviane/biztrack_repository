@@ -3,27 +3,14 @@ const prisma = require("../config/prisma");
 const {
   ConflictError,
   NotFoundError,
-  ValidationError,
 } = require("../utils/AppError");
 
 // ======================================
 // CREATE PURCHASE
 // ======================================
+// Input is already checked by Zod (src/validators/purchasevalidator.js):
+// ids and quantities are positive integers, unitCost >= 0, items not empty.
 const createPurchase = async ({ supplierId, userId, items }) => {
-  // Supplier and user are required
-  if (!supplierId) {
-    throw new ValidationError("Supplier is required");
-  }
-
-  if (!userId) {
-    throw new ValidationError("User is required");
-  }
-
-  // Purchase must contain at least one item
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new ValidationError("Purchase must contain at least one item");
-  }
-
   return await prisma.$transaction(async (tx) => {
     let totalAmount = 0;
 
@@ -32,17 +19,6 @@ const createPurchase = async ({ supplierId, userId, items }) => {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
       const unitCost = Number(item.unitCost);
-
-      if (
-        !Number.isInteger(productId) ||
-        productId <= 0 ||
-        !Number.isInteger(quantity) ||
-        quantity <= 0 ||
-        !Number.isFinite(unitCost) ||
-        unitCost < 0
-      ) {
-        throw new ValidationError("Invalid purchase item");
-      }
 
       const product = await tx.product.findUnique({
         where: { id: productId },
@@ -192,10 +168,6 @@ const getPurchases = async () => {
 const getPurchaseById = async (id) => {
   const purchaseId = Number(id);
 
-  if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new ValidationError("Invalid purchase ID");
-  }
-
   const purchase = await prisma.purchases.findUnique({
     where: {
       id: purchaseId,
@@ -237,24 +209,12 @@ const getPurchaseById = async (id) => {
 const updatePurchase = async (id, data) => {
   const purchaseId = Number(id);
 
-  if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new ValidationError("Invalid purchase ID");
-  }
-
   const purchase = await prisma.purchases.findUnique({
     where: { id: purchaseId },
   });
 
   if (!purchase) {
     throw new NotFoundError("Purchase not found");
-  }
-
-  if (!data.supplierId) {
-    throw new ValidationError("Supplier is required");
-  }
-
-  if (!data.userId) {
-    throw new ValidationError("User is required");
   }
 
   // Verify supplier and user exist
@@ -305,10 +265,6 @@ const updatePurchase = async (id, data) => {
 // ======================================
 const deletePurchase = async (id) => {
   const purchaseId = Number(id);
-
-  if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
-    throw new ValidationError("Invalid purchase ID");
-  }
 
   const purchase = await prisma.purchases.findUnique({
     where: { id: purchaseId },

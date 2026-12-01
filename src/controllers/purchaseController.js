@@ -1,5 +1,4 @@
 const purchaseService = require("../services/purchaseService");
-const parseId = require("../utils/parseId");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 
@@ -19,7 +18,7 @@ const getPurchases = async (req, res) => {
 
 // GET ONE
 const getPurchaseById = async (req, res) => {
-  const purchase = await purchaseService.getPurchaseById(parseId(req.params.id));
+  const purchase = await purchaseService.getPurchaseById(req.params.id);
 
   res.status(200).json({ data: purchase });
 };
@@ -27,7 +26,7 @@ const getPurchaseById = async (req, res) => {
 // UPDATE
 const updatePurchase = async (req, res) => {
   const purchase = await purchaseService.updatePurchase(
-    parseId(req.params.id),
+    req.params.id,
     req.body
   );
 
@@ -36,7 +35,7 @@ const updatePurchase = async (req, res) => {
 
 // DELETE
 const deletePurchase = async (req, res) => {
-  const purchase = await purchaseService.deletePurchase(parseId(req.params.id));
+  const purchase = await purchaseService.deletePurchase(req.params.id);
 
   res.status(200).json({ data: purchase });
 };

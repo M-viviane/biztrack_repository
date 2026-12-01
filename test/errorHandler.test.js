@@ -15,6 +15,11 @@ process.env.JWT_SECRET = TEST_SECRET;
 
 // ---- Fake Prisma: each test decides what product.create does ------------
 let createImpl;
+// Categories the product may point to: 1 is active, 2 is retired.
+const fakeCategories = [
+  { id: 1, name: "Soaps", isActive: true },
+  { id: 2, name: "Old", isActive: false },
+];
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
 require.cache[prismaPath] = {
   id: prismaPath,
@@ -25,6 +30,10 @@ require.cache[prismaPath] = {
       create: (args) => createImpl(args),
       findMany: async () => [{ id: 1, name: "Soap", isActive: true }],
       findUnique: async () => null,
+    },
+    categories: {
+      findUnique: async ({ where }) =>
+        fakeCategories.find((c) => c.id === where.id) || null,
     },
   },
 };
@@ -158,6 +167,38 @@ test("Prisma P2025 (record not found) becomes 404 NOT_FOUND", async () => {
   assert.equal(res.status, 404);
   assertErrorShape(res.body, "NOT_FOUND");
   assert.doesNotMatch(res.body.error.message, /Prisma/);
+});
+
+test("Prisma P2003 (foreign key) becomes 400 BAD_REQUEST without internals", async () => {
+  createImpl = async () => {
+    throw prismaError("P2003", { field_name: "product_category_id_fkey (index)" });
+  };
+
+  const res = await createProduct();
+
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, {
+    error: {
+      code: "BAD_REQUEST",
+      message: "Referenced record does not exist.",
+      details: null,
+    },
+  });
+  const text = JSON.stringify(res.body);
+  assert.doesNotMatch(text, /Prisma|fkey|P2003/);
+});
+
+test("P2003 is hidden the same way in production", async () => {
+  process.env.NODE_ENV = "production";
+  createImpl = async () => {
+    throw prismaError("P2003");
+  };
+
+  const res = await createProduct();
+
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.code, "BAD_REQUEST");
+  assert.equal(res.body.error.stack, undefined);
 });
 
 // ---- Unknown errors ------------------------------------------------------

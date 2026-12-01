@@ -1,5 +1,4 @@
 const supplierService = require("../services/supplierService");
-const parseId = require("../utils/parseId");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 
@@ -16,7 +15,7 @@ const getSuppliers = async (req, res) => {
 };
 
 const getSupplierById = async (req, res) => {
-  const supplier = await supplierService.getSupplierById(parseId(req.params.id));
+  const supplier = await supplierService.getSupplierById(req.params.id);
 
   res.status(200).json({ data: supplier });
 };
