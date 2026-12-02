@@ -130,6 +130,9 @@ model users {
   // Part of every access token. Raising it makes all of this user's
   // access tokens invalid at once (used when an admin deactivates them).
   tokenVersion Int     @default(0)
+  // true = the password was set by an admin (new account or forced reset).
+  // Until the user picks their own, they can only change their password.
+  mustChangePassword Boolean @default(false)
 
   roles              roles?              @relation(fields: [role_id], references: [id])
   purchases          purchases[]

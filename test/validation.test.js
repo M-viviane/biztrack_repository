@@ -166,18 +166,21 @@ test("unknown fields are stripped from body, nested objects and query", async ()
 });
 
 test("the real schemas strip fields clients must not set", () => {
-  const { registerSchema } = require("../src/validators/authvalidator");
+  const { createUserSchema } = require("../src/validators/uservalidator");
   const { createProductSchema } = require("../src/validators/productvalidator");
   const { createSaleSchema } = require("../src/validators/salevalidator");
 
-  const user = registerSchema.parse({
+  // An admin creating a user cannot set the password, role_id or isActive.
+  const user = createUserSchema.parse({
     name: "Ama",
     email: "AMA@Example.com",
-    password: "a-good-password",
-    role: "ADMIN",
+    role: "STAFF",
+    password: "chosen-by-the-admin",
     role_id: 1,
+    isActive: false,
+    mustChangePassword: false,
   });
-  assert.deepEqual(Object.keys(user).sort(), ["email", "name", "password"]);
+  assert.deepEqual(Object.keys(user).sort(), ["email", "name", "role"]);
   assert.equal(user.email, "ama@example.com");
 
   const product = createProductSchema.parse({
@@ -240,6 +243,7 @@ test("every POST/PUT/PATCH route with a body rejects an invalid one with 400", a
     "PATCH /api/products/:id/restore",
     "PATCH /api/users/:id/deactivate",
     "PATCH /api/users/:id/activate",
+    "POST /api/users/:id/reset-password",
   ]);
   const token = tokenFor("ADMIN");
   const notChecked = [];

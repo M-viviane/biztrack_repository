@@ -1,0 +1,36 @@
+warning: in the working copy of '.env.example', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'prisma.config.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/smoke-auth.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/controllers/authController.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/controllers/userController.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/middleware/authMiddleware.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/routes/userRoutes.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/services/authService.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/services/userService.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/validators/authvalidator.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/validators/uservalidator.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'test/sessions.test.js', LF will be replaced by CRLF the next time Git touches it
+ .env.example                      |   6 [32m++[m
+ README.md                         | 138 [32m++++++++++++++++++++++[m[31m----------[m
+ package.json                      |   8 [32m+[m[31m-[m
+ prisma.config.ts                  |   2 [32m+[m
+ prisma/schema.prisma              |   3 [32m+[m
+ scripts/smoke-auth.js             | 162 [32m++++++++++++++++++++++[m[31m----------------[m
+ src/app.js                        |   7 [31m--[m
+ src/controllers/authController.js |  26 [32m+++[m[31m---[m
+ src/controllers/userController.js |  25 [32m++++++[m
+ src/middleware/authMiddleware.js  |  98 [32m++++++++++++++[m[31m---------[m
+ src/routes/authRoutes.js          |  15 [32m+++[m[31m-[m
+ src/routes/userRoutes.js          |  59 [32m++++++[m[31m--------[m
+ src/services/authService.js       | 102 [32m+++++++++++[m[31m-------------[m
+ src/services/userService.js       | 131 [32m+++++++++++++++++++++++[m[31m-------[m
+ src/validators/authvalidator.js   |  42 [32m++++++[m[31m----[m
+ src/validators/uservalidator.js   |  34 [32m+++++++[m[31m-[m
+ test/apiResponses.test.js         |  26 [32m++[m[31m----[m
+ test/authCoverage.test.js         |   9 [32m++[m[31m-[m
+ test/security.test.js             |   6 [32m+[m[31m-[m
+ test/sessions.test.js             |  26 [32m+++[m[31m---[m
+ test/validation.test.js           |  14 [32m++[m[31m--[m
+ 21 files changed, 585 insertions(+), 354 deletions(-)

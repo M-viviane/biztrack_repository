@@ -71,11 +71,11 @@ Invalid configuration, the app will not start:
 
 ```bash
 npm run db:migrate   # create the tables
-npm run db:seed      # add the ADMIN, MANAGER and STAFF roles
+npm run db:seed      # add the ADMIN, MANAGER and STAFF roles and the first admin
 ```
 
-The seed is safe to run more than once. Sign-up needs the `STAFF` role, so
-run it before registering users.
+The seed is safe to run more than once: it only creates what is missing and
+never changes an existing user.
 
 ### 5. Run
 
@@ -93,17 +93,22 @@ curl http://localhost:5000/api/healthroutes
 
 ### 6. Create the first admin
 
-Everyone who registers gets the **STAFF** role. To make the first admin,
-register normally, then change that user's role in the database:
+There is **no public sign-up**: only an admin can create accounts. The first
+admin (the business owner) is created by the seed from these variables:
 
-```sql
-UPDATE users
-SET role_id = (SELECT id FROM roles WHERE name = 'ADMIN')
-WHERE email = 'you@example.com';
+| Variable              | What it is                                   |
+| --------------------- | -------------------------------------------- |
+| `SEED_ADMIN_EMAIL`    | The owner's email                            |
+| `SEED_ADMIN_PASSWORD` | Their password, **at least 12 characters**   |
+| `SEED_ADMIN_NAME`     | Optional, default `Owner`                    |
+
+```bash
+SEED_ADMIN_EMAIL=owner@shop.com SEED_ADMIN_PASSWORD='a-long-secret-password' npm run db:seed
 ```
 
-The new role applies on the user's next request: roles are read from the
-database on every request, not from the token.
+It is skipped if an admin already exists, and a bad value stops it with a
+clear message. Remove `SEED_ADMIN_PASSWORD` from the environment afterwards.
+That admin then creates everyone else (see [Managing users](#managing-users-admin)).
 
 ## npm scripts
 
@@ -117,20 +122,17 @@ database on every request, not from the token.
 | `npm run format`         | Format all files with Prettier                               |
 | `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
-| `npm run db:seed`        | Add the roles the app needs                                  |
-| `npm run smoke:sessions` | Smoke-test login sessions on a running server (see Testing)  |
+| `npm run db:seed`        | Add the roles and the first admin (see step 6)               |
+| `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 
 ## Using the API
 
 ### Log in
 
-```bash
-# 1. Register (new users get the STAFF role; password: 8+ characters)
-curl -X POST http://localhost:5000/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Ama","email":"ama@example.com","password":"a-good-password"}'
+Accounts are created by an admin (see [Managing users](#managing-users-admin)).
 
-# 2. Log in to get an access token and a refresh token
+```bash
+# Log in to get an access token and a refresh token
 curl -X POST http://localhost:5000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ama@example.com","password":"a-good-password"}'
@@ -183,21 +185,60 @@ curl -X POST http://localhost:5000/api/auth/logout \
 - Passwords are hashed with **bcrypt, cost 12**. Older cost-10 hashes are
   upgraded automatically the next time that user logs in.
 
-### Revoke a user's access (when someone leaves)
+### Managing users (ADMIN)
+
+Only an ADMIN can create accounts and set roles. Everything is under
+`/api/users` (the old `/api/admin/users` is gone; `GET /api/users` replaces it).
+
+| Do this                    | Request                                  | Body                          |
+| -------------------------- | ---------------------------------------- | ----------------------------- |
+| List users                 | `GET /api/users`                         |                               |
+| See one user               | `GET /api/users/:id`                     |                               |
+| Create a user              | `POST /api/users`                        | `{ "name", "email", "role" }` |
+| Change a role              | `PATCH /api/users/:id/role`              | `{ "role" }`                  |
+| Deactivate (someone left)  | `PATCH /api/users/:id/deactivate`        |                               |
+| Reactivate                 | `PATCH /api/users/:id/activate`          |                               |
+| Force a password reset     | `POST /api/users/:id/reset-password`     |                               |
+
+`role` is `ADMIN`, `MANAGER` or `STAFF`.
 
 ```bash
-curl -X PATCH http://localhost:5000/api/users/12/deactivate \
-  -H "Authorization: Bearer <admin access token>"
+curl -X POST http://localhost:5000/api/users \
+  -H "Authorization: Bearer <admin access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Ama","email":"ama@example.com","role":"STAFF"}'
+# {"data":{"user":{"id":12,...,"mustChangePassword":true},"temporaryPassword":"kP3x..."}}
 ```
 
-This takes effect **immediately**, in one transaction: the user is marked
-inactive, their `tokenVersion` is raised (so every access token they hold
-stops working on their next request), and all their refresh tokens are
-revoked. They can no longer log in. Their sales, purchases and stock
-movements are kept.
+- **Temporary passwords.** Creating a user and forcing a reset both return a
+  `temporaryPassword` **once**: give it to the person privately. With it they
+  can log in, but every request except `GET /api/auth/profile` and
+  `POST /api/auth/change-password` gets **403 `PASSWORD_CHANGE_REQUIRED`**
+  until they choose their own password.
+- **Change a role**: applies on the user's next request, no new login needed.
+- **Deactivate** takes effect **immediately**, in one transaction: the user is
+  marked inactive, their `tokenVersion` is raised (every access token they hold
+  stops working on their next request) and all their refresh tokens are
+  revoked. They cannot log in. Their sales, purchases and stock movements are
+  kept. **Reactivate** lets them log in again; old tokens stay invalid.
+- **Force a password reset**: new temporary password, the user is logged out
+  everywhere, and the old password stops working.
+- An admin cannot change their own role, deactivate themselves or reset their
+  own password this way (**409**), so there is always at least one admin.
 
-`PATCH /api/users/:id/activate` lets them log in again; their old tokens stay
-invalid. An admin cannot deactivate their own account (**409**).
+### Change your own password
+
+```bash
+curl -X POST http://localhost:5000/api/auth/change-password \
+  -H "Authorization: Bearer eyJ..." \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"kP3x...","newPassword":"my-own-password"}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"...","expiresIn":900}}
+```
+
+The new password needs 8-72 characters and must differ from the current one.
+A wrong current password is **400 `BAD_REQUEST`**. All your other sessions
+are logged out; keep the new tokens from the response.
 
 ### Record a sale
 
@@ -238,11 +279,11 @@ ignored, so nobody can record something in another person's name.
 | Method | Path                                          | Who can call it    |
 | ------ | --------------------------------------------- | ------------------ |
 | GET    | `/api/healthroutes`                           | Public             |
-| POST   | `/api/auth/register`                          | Public             |
 | POST   | `/api/auth/login`                             | Public             |
 | POST   | `/api/auth/refresh`                           | Public (refresh token in body) |
 | POST   | `/api/auth/logout`                            | Public (refresh token in body) |
-| GET    | `/api/auth/profile`                           | Any logged-in user |
+| GET    | `/api/auth/profile`                           | Any logged-in user (also with a temporary password) |
+| POST   | `/api/auth/change-password`                   | Any logged-in user (also with a temporary password) |
 | GET    | `/api/products`                               | Everyone           |
 | GET    | `/api/products/:id`                           | Everyone           |
 | POST   | `/api/products`                               | ADMIN, MANAGER     |
@@ -282,10 +323,15 @@ ignored, so nobody can record something in another person's name.
 | GET    | `/api/reports/profit`                         | ADMIN, MANAGER     |
 | GET    | `/api/dashboard`                              | ADMIN, MANAGER     |
 | GET    | `/api/users`                                  | ADMIN              |
+| POST   | `/api/users`                                  | ADMIN              |
 | GET    | `/api/users/:id`                              | ADMIN              |
+| PATCH  | `/api/users/:id/role`                         | ADMIN              |
 | PATCH  | `/api/users/:id/deactivate`                   | ADMIN              |
 | PATCH  | `/api/users/:id/activate`                     | ADMIN              |
-| GET    | `/api/admin/users`                            | ADMIN              |
+| POST   | `/api/users/:id/reset-password`               | ADMIN              |
+
+There is no public sign-up (`/api/auth/register` was removed) and
+`/api/admin/users` was merged into `/api/users`.
 
 A test (`test/authCoverage.test.js`) checks that every route except the
 public ones needs a login. If you add a route without `authMiddleware`, the
@@ -331,8 +377,10 @@ A failed response always has the same shape:
 | Status | `code`             | When                                                       |
 | ------ | ------------------ | ---------------------------------------------------------- |
 | 400    | `VALIDATION_ERROR` | Invalid body (checked with Zod), invalid JSON or invalid id |
+| 400    | `BAD_REQUEST`      | Referenced record does not exist (Prisma `P2003`); wrong current password on change-password |
 | 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password; deactivated user; revoked session; used or unknown refresh token |
 | 403    | `FORBIDDEN`        | Your role is not allowed                                   |
+| 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first |
 | 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
 | 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
 | 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
@@ -358,7 +406,8 @@ controller, so services only ever receive valid data.
 - **Bodies** must match the schema for that endpoint. Numbers sent as text
   (`"12"`) are turned into numbers, and text is trimmed.
 - **Unknown fields are dropped.** For example `isActive` on a product,
-  `role` on register and `userId` on a sale are ignored, not saved.
+  `password` or `isActive` when an admin creates a user, and `userId` on a
+  sale are ignored, not saved.
 - All problems are reported at once. Each entry in `details` says where it
   is (`params`, `query` or `body`), which field, and what is wrong.
 
@@ -431,7 +480,7 @@ Notes:
 prisma/
   schema.prisma       database tables
   migrations/         database changes, in order (generated, do not edit)
-  seed.js             adds the roles (npm run db:seed)
+  seed.js             adds the roles and the first admin (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
@@ -441,7 +490,8 @@ src/
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
-  utils/              helpers (JWT, AppError classes)
+  utils/              helpers (JWT, passwords, AppError classes)
+scripts/              smoke-auth.js: smoke test against a running server
 test/                 automated tests (*.test.js)
 ```
 
@@ -458,20 +508,22 @@ need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 
 ### Smoke test on a running server (e.g. staging)
 
-After deploying, check login sessions end to end on the real server:
+After deploying, check accounts and login sessions end to end on the real
+server, with an admin account:
 
 ```bash
 SMOKE_BASE_URL=https://your-staging-url \
 SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
-npm run smoke:sessions
+npm run smoke:auth
 ```
 
-It registers a throwaway user (`smoke-<time>@example.com`), checks login,
-the 15-minute token, refresh rotation, reuse detection, logout, and that an
-admin deactivating the user cuts off access at once. It prints PASS/FAIL for
-each check and exits with code 1 if any fail. The throwaway user is left
-**deactivated** (the API has no delete). Run `npm run db:migrate` on the
-server first.
+As the admin it creates a throwaway user (`smoke-<time>@example.com`) and
+checks: no public sign-up, the temporary-password flow, login, the 15-minute
+token, refresh rotation, reuse detection, logout, role change, forced password
+reset, and deactivation. It prints PASS/FAIL for each check and exits with
+code 1 if any fail. It takes about a minute, because it waits out the login
+rate limit once. The throwaway user is left **deactivated** (the API has no
+delete). Run `npm run db:migrate` and `npm run db:seed` on the server first.
 
 ## Code quality
 

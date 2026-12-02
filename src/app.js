@@ -42,7 +42,6 @@ const expenseRoutes = require("./routes/expenseRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const authRoutes = require("./routes/authRoutes");
-const adminRoutes = require("./routes/adminRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
 const userRoutes = require("./routes/userRoutes");
 
@@ -166,12 +165,6 @@ app.use("/api/dashboard", dashboardRoutes);
 // ========================================
 
 app.use("/api/auth", authRoutes);
-
-// ========================================
-// ADMIN ROUTES
-// ========================================
-
-app.use("/api/admin", adminRoutes);
 
 // ========================================
 // ERROR HANDLING (must stay last)

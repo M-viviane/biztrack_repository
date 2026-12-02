@@ -14,7 +14,6 @@ const express = require("express");
 // Refresh and logout prove who you are with the refresh token instead.
 const PUBLIC_ROUTES = new Set([
   "GET /api/healthroutes/",
-  "POST /api/auth/register",
   "POST /api/auth/login",
   "POST /api/auth/refresh",
   "POST /api/auth/logout",
@@ -118,7 +117,13 @@ test("every router mounted in app.js was found", () => {
 test("every route except the public ones uses authMiddleware", () => {
   const missing = routes
     .filter((r) => !PUBLIC_ROUTES.has(r.key))
-    .filter((r) => !r.handlers.includes(authMiddleware))
+    .filter(
+      (r) =>
+        !r.handlers.includes(authMiddleware) &&
+        // change-password / profile: same checks, but allowed while the
+        // user still has a temporary password
+        !r.handlers.includes(authMiddleware.allowingPasswordChange)
+    )
     .map((r) => r.key);
 
   assert.deepEqual(missing, [], `routes without authMiddleware:\n${missing.join("\n")}`);

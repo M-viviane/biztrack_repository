@@ -15,8 +15,7 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 // PUBLIC ROUTES
 // ===============================
 
-// Register
-router.post("/register", validate(authRequests.register), authController.register);
+// No public register: accounts are created by an admin (POST /api/users).
 
 // Login: max 5 attempts per minute per IP + email. The limit runs BEFORE
 // validation, so malformed attempts are counted too.
@@ -32,15 +31,25 @@ router.post(
 router.post("/refresh", validate(authRequests.refresh), authController.refresh);
 router.post("/logout", validate(authRequests.logout), authController.logout);
 
+// Change own password. Also allowed while the user still has a temporary
+// password from an admin (every other route answers 403 until then).
+router.post(
+  "/change-password",
+  authMiddleware.allowingPasswordChange,
+  validate(authRequests.changePassword),
+  authController.changePassword
+);
+
 
 // ===============================
 // PROTECTED ROUTES
 // ===============================
 
 // Test authentication
+// (Allowed with a temporary password, so the app can see mustChangePassword.)
 router.get(
   "/profile",
-  authMiddleware,
+  authMiddleware.allowingPasswordChange,
   (req, res) => {
     res.status(200).json({ data: req.user });
   }

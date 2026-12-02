@@ -8,42 +8,31 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 const validate = require("../middleware/validator");
 const { userRequests } = require("../validators/uservalidator");
 
+// User management: ADMIN only. (This replaces /api/admin/users.)
 // Order on every route: login -> role -> input check -> controller.
+// (Listed on each route so test/authCoverage.test.js can check it.)
+const adminOnly = [authMiddleware, roleMiddleware("ADMIN")];
 
-// GET ALL USERS (ADMIN only)
-router.get(
-  "/",
-  authMiddleware,
-  roleMiddleware("ADMIN"),
-  userController.getAllUsers
-);
+// LIST USERS
+router.get("/", ...adminOnly, userController.getAllUsers);
 
-// GET USER BY ID (ADMIN only)
-router.get(
-  "/:id",
-  authMiddleware,
-  roleMiddleware("ADMIN"),
-  validate(userRequests.byId),
-  userController.getUserById
-);
+// CREATE USER: body { name, email, role }; returns a temporary password.
+router.post("/", ...adminOnly, validate(userRequests.create), userController.createUser);
 
-// DEACTIVATE USER (ADMIN only): the person can no longer use the system,
-// effective immediately (their tokens stop working on the next request).
-router.patch(
-  "/:id/deactivate",
-  authMiddleware,
-  roleMiddleware("ADMIN"),
-  validate(userRequests.byId),
-  userController.deactivateUser
-);
+// GET USER BY ID
+router.get("/:id", ...adminOnly, validate(userRequests.byId), userController.getUserById);
 
-// ACTIVATE USER (ADMIN only): lets them log in again.
-router.patch(
-  "/:id/activate",
-  authMiddleware,
-  roleMiddleware("ADMIN"),
-  validate(userRequests.byId),
-  userController.activateUser
-);
+// CHANGE ROLE: body { role }. Applies on the user's next request.
+router.patch("/:id/role", ...adminOnly, validate(userRequests.changeRole), userController.changeRole);
+
+// DEACTIVATE USER: the person can no longer use the system, effective
+// immediately (their tokens stop working on the next request).
+router.patch("/:id/deactivate", ...adminOnly, validate(userRequests.byId), userController.deactivateUser);
+
+// ACTIVATE USER: lets them log in again.
+router.patch("/:id/activate", ...adminOnly, validate(userRequests.byId), userController.activateUser);
+
+// FORCE PASSWORD RESET: new temporary password, logged out everywhere.
+router.post("/:id/reset-password", ...adminOnly, validate(userRequests.byId), userController.resetPassword);
 
 module.exports = router;

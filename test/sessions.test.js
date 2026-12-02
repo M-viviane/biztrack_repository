@@ -56,10 +56,10 @@ const fakeModels = {
       const row = users.find((u) => matches(u, where));
       return row ? shapeUser(row, { select, include }) : null;
     },
-    create: async ({ data, include }) => {
-      const row = { id: users.length + 1, isActive: true, tokenVersion: 0, ...data };
+    create: async ({ data, include, select }) => {
+      const row = { id: users.length + 1, isActive: true, tokenVersion: 0, mustChangePassword: false, ...data };
       users.push(row);
-      return shapeUser(row, { include });
+      return shapeUser(row, { select, include });
     },
     update: async ({ where, data, select }) => {
       const row = users.find((u) => matches(u, where));
@@ -379,13 +379,17 @@ test("only an ADMIN can deactivate, not themselves, and only existing users", as
 });
 
 // ---- Passwords and emails -------------------------------------------------------
+// Accounts are created by an admin (POST /api/users); see test/userAdmin.test.js.
+const createAsAdmin = async (body) => {
+  const admin = await login("admin@shop.com");
+  return send("POST", "/api/users", { token: admin.accessToken, body });
+};
+
 test("new passwords are hashed with bcrypt cost 12", async () => {
-  const res = await send("POST", "/api/auth/register", {
-    body: { name: "New", email: "new@shop.com", password: "a-good-password" },
-  });
+  const res = await createAsAdmin({ name: "New", email: "new@shop.com", role: "STAFF" });
   assert.equal(res.status, 201);
   assert.equal(bcrypt.getRounds(users[2].password), 12);
-  assert.equal(res.body.data.password, undefined);
+  assert.equal(res.body.data.user.password, undefined);
 });
 
 test("an old cost-10 hash is upgraded to cost 12 at the next login", async () => {
@@ -396,14 +400,12 @@ test("an old cost-10 hash is upgraded to cost 12 at the next login", async () =>
   assert.ok(await bcrypt.compare(PASSWORD, users[1].password));
 });
 
-test("emails are trimmed and lower-cased on register and login", async () => {
-  const res = await send("POST", "/api/auth/register", {
-    body: { name: "Ana", email: "  Ana@Shop.COM ", password: "a-good-password" },
-  });
+test("emails are trimmed and lower-cased when created and at login", async () => {
+  const res = await createAsAdmin({ name: "Ana", email: "  Ana@Shop.COM ", role: "STAFF" });
   assert.equal(res.status, 201);
   assert.equal(users[2].email, "ana@shop.com");
 
-  const data = await login(" ANA@shop.com", "a-good-password");
+  const data = await login(" ANA@shop.com", res.body.data.temporaryPassword);
   assert.equal(data.user.email, "ana@shop.com");
 });
 

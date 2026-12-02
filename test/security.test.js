@@ -127,7 +127,7 @@ test("requests without an Origin header (Postman, curl, servers) still work", as
 // ---- JSON body limit --------------------------------------------------------------
 test("a JSON body over 100kb is refused with 413 in the usual error shape", async () => {
   const big = JSON.stringify({ email: "a@example.com", password: "x".repeat(101 * 1024) });
-  const res = await send("POST", "/api/auth/register", { body: big });
+  const res = await send("POST", "/api/auth/login", { body: big });
 
   assert.equal(res.status, 413);
   assert.deepEqual(await res.json(), {
@@ -136,8 +136,8 @@ test("a JSON body over 100kb is refused with 413 in the usual error shape", asyn
 });
 
 test("a JSON body under 100kb is read normally", async () => {
-  const body = JSON.stringify({ name: "x".repeat(90 * 1024) });
-  const res = await send("POST", "/api/auth/register", { body });
+  const body = JSON.stringify({ email: "x".repeat(90 * 1024), password: "p" });
+  const res = await send("POST", "/api/auth/login", { body });
 
   // Parsed fine, then refused by validation (400), not by the size limit.
   assert.equal(res.status, 400);

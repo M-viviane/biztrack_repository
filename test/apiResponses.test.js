@@ -146,7 +146,6 @@ const GET_ROUTES = [
   "/api/dashboard",
   "/api/users",
   "/api/users/1",
-  "/api/admin/users",
 ];
 
 test("every GET endpoint answers 200 with only { data }", async () => {
@@ -177,7 +176,9 @@ test("a non-numeric id is a 400 VALIDATION_ERROR on every :id route", async () =
 
 test("invalid request bodies are a 400 VALIDATION_ERROR with field details", async () => {
   const cases = [
-    ["POST", "/api/auth/register", { email: "not-an-email" }, ["name", "email", "password"]],
+    ["POST", "/api/users", { email: "not-an-email", role: "OWNER" }, ["name", "email", "role"]],
+    ["PATCH", "/api/users/2/role", { role: "admin" }, ["role"]],
+    ["POST", "/api/auth/change-password", { currentPassword: "same-password", newPassword: "same-password" }, ["newPassword"]],
     ["POST", "/api/auth/login", {}, ["email", "password"]],
     ["POST", "/api/suppliers", { name: "" }, ["name"]],
     ["POST", "/api/expenses", { title: "Rent", category: "FOOD", amount: -5 }, ["category", "amount"]],
@@ -190,7 +191,7 @@ test("invalid request bodies are a 400 VALIDATION_ERROR with field details", asy
   ];
 
   for (const [method, url, body, fields] of cases) {
-    const res = await request(method, url, { body, role: url.startsWith("/api/auth") ? null : "ADMIN" });
+    const res = await request(method, url, { body, role: url === "/api/auth/login" ? null : "ADMIN" });
     assertError(res, 400, "VALIDATION_ERROR");
     const got = res.body.error.details.map((d) => d.field);
     for (const field of fields) {
@@ -212,19 +213,7 @@ test("login with a wrong email is 401 UNAUTHORIZED", async () => {
   assert.equal(res.body.error.message, "Invalid email or password");
 });
 
-test("registering an email that exists is 409 CONFLICT", async () => {
-  overrides["users.findUnique"] = async () => ({ id: 1 });
-
-  const res = await request("POST", "/api/auth/register", {
-    role: null,
-    body: { name: "Ama", email: "ama@example.com", password: "a-good-password" },
-  });
-
-  assertError(res, 409, "CONFLICT");
-});
-
-test("a duplicate email race (Prisma P2002) is still 409 CONFLICT", async () => {
-  overrides["users.findUnique"] = async () => null;
+test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT", async () => {
   overrides["roles.findFirst"] = async () => ({ id: 3, name: "STAFF" });
   overrides["users.create"] = async () => {
     const error = new Error("Unique constraint failed on the fields: (`email`)");
@@ -233,9 +222,8 @@ test("a duplicate email race (Prisma P2002) is still 409 CONFLICT", async () => 
     throw error;
   };
 
-  const res = await request("POST", "/api/auth/register", {
-    role: null,
-    body: { name: "Ama", email: "ama@example.com", password: "a-good-password" },
+  const res = await request("POST", "/api/users", {
+    body: { name: "Ama", email: "ama@example.com", role: "STAFF" },
   });
 
   assertError(res, 409, "CONFLICT");
