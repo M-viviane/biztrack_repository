@@ -1,12 +1,32 @@
 const express = require("express");
 
+const securityConfig = require("./config/security");
+const {
+  securityHeaders,
+  corsPolicy,
+  apiRateLimit,
+} = require("./middleware/security");
+
 const app = express();
 
 // ========================================
-// GLOBAL MIDDLEWARE
+// GLOBAL MIDDLEWARE (order matters)
 // ========================================
 
-app.use(express.json());
+// Behind a hosting proxy/load balancer, read the real client IP from
+// X-Forwarded-For (only from the configured number of proxies).
+// Needed so rate limits apply per client, not per proxy.
+app.set("trust proxy", securityConfig.TRUST_PROXY);
+
+// Security headers and CORS first, so even error responses carry them.
+app.use(securityHeaders);
+app.use(corsPolicy);
+
+// Rate limit before parsing the body, so blocked clients cost us little.
+app.use(apiRateLimit);
+
+// Bodies over 100kb are refused with 413 before any code reads them.
+app.use(express.json({ limit: "100kb" }));
 
 // ========================================
 // ROUTES

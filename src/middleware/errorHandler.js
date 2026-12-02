@@ -48,6 +48,11 @@ const toAppError = (err) => {
     return new ValidationError("Request body is not valid JSON");
   }
 
+  // express.json(): the body is over the 100kb limit set in app.js
+  if (err.type === "entity.too.large") {
+    return new AppError("Request body is too large", 413, "PAYLOAD_TOO_LARGE");
+  }
+
   return null;
 };
 

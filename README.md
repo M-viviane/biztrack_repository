@@ -304,6 +304,47 @@ rules that need the database (not found, retired product, not enough stock,
 duplicate email). Tests fail if a route with a URL parameter or a body has
 no validation.
 
+### Security
+
+Common web attacks are blocked by default (`src/middleware/security.js`):
+
+| Protection        | What it does                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| Security headers  | [helmet](https://helmetjs.github.io/): `nosniff`, no framing, HSTS, CSP, no `X-Powered-By`       |
+| CORS              | Only websites in `CORS_ORIGINS` can call the API from a browser                                  |
+| Body size         | JSON bodies over **100kb** get **413** `PAYLOAD_TOO_LARGE`                                       |
+| Login rate limit  | **5 attempts per minute per IP + email** on `POST /api/auth/login`, then **429**                 |
+| API rate limit    | **300 requests per 15 minutes per IP** for the whole API (health check excluded), then **429**   |
+
+A rate-limited response looks like every other error, and says when to retry:
+
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 52
+RateLimit-Policy: "5-in-1min"; q=5; w=60
+{ "error": { "code": "TOO_MANY_REQUESTS", "message": "Too many login attempts. Please wait a minute and try again.", "details": null } }
+```
+
+Settings (in `.env`, checked at startup; a bad value stops the app):
+
+| Variable                     | Default  | Notes                                                                                   |
+| ---------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `CORS_ORIGINS`               | none     | Comma-separated full URLs, e.g. `https://app.example.com`. **Required in production.**  |
+| `TRUST_PROXY`                | `false`  | Number of proxies in front of the app. `1` on most hosts (Render, Railway, Heroku, Fly.io). `true` is refused, because it lets clients fake their IP. |
+| `LOGIN_RATE_LIMIT_MAX`       | `5`      | Login attempts per window, per IP + email                                               |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                |
+| `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                             |
+| `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                              |
+
+Notes:
+
+- Postman, curl and other servers send no `Origin` header, so CORS does not
+  apply to them; they still need a valid token.
+- Rate-limit counts are kept in memory. They reset when the app restarts and
+  are per instance; running several instances needs a shared store (e.g. Redis).
+- If `TRUST_PROXY` is wrong behind a proxy, every client looks like the proxy
+  and shares one budget. Check with your host how many proxies sit in front.
+
 ## Project structure
 
 ```
@@ -314,9 +355,9 @@ prisma/
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
-  config/             env.js (config check) and prisma.js (database client)
+  config/             env.js (config check), security.js (CORS, proxy, rate limits) and prisma.js (database client)
   routes/             URLs, plus which login and roles each one needs
-  middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler
+  middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler, security
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)

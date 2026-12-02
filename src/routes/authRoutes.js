@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 const validate = require("../middleware/validator");
 const { authRequests } = require("../validators/authvalidator");
+const { loginRateLimit } = require("../middleware/security");
 
 const authController = require("../controllers/authController");
 
@@ -17,8 +18,14 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 // Register
 router.post("/register", validate(authRequests.register), authController.register);
 
-// Login
-router.post("/login", validate(authRequests.login), authController.login);
+// Login: max 5 attempts per minute per IP + email. The limit runs BEFORE
+// validation, so malformed attempts are counted too.
+router.post(
+  "/login",
+  loginRateLimit,
+  validate(authRequests.login),
+  authController.login
+);
 
 
 // ===============================
