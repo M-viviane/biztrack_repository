@@ -295,14 +295,14 @@ test("PUT on an active product still works", async () => {
 // ---- Stock rules for retired products -----------------------------------
 test("stock-in for a retired product is rejected", async () => {
   await assert.rejects(
-    inventoryService.stockIn({ productId: 2, quantity: 5 }),
+    inventoryService.stockIn({ productId: 2, quantity: 5, userId: 7 }),
     /inactive/
   );
   assert.equal(calls.length, 0);
 });
 
 test("stock-out for a retired product is still allowed (write off leftovers)", async () => {
-  const result = await inventoryService.stockOut({ productId: 2, quantity: 1 });
+  const result = await inventoryService.stockOut({ productId: 2, quantity: 1, userId: 7 });
   assert.equal(result.movement.type, "OUT");
 });
 
@@ -340,7 +340,7 @@ test("PATCH restore returns 400 for an id that is not a number", async () => {
 test("full cycle: retire -> blocked -> restore -> usable again", async () => {
   await callController(productController.deleteProduct, { params: { id: "1" } }, fakeRes());
   await assert.rejects(
-    inventoryService.stockIn({ productId: 1, quantity: 5 }),
+    inventoryService.stockIn({ productId: 1, quantity: 5, userId: 7 }),
     /inactive/
   );
 
@@ -352,7 +352,7 @@ test("full cycle: retire -> blocked -> restore -> usable again", async () => {
     res
   );
   assert.equal(res.statusCode, 200);
-  await inventoryService.stockIn({ productId: 1, quantity: 5 });
+  await inventoryService.stockIn({ productId: 1, quantity: 5, userId: 7 });
 });
 
 test("restore route is PATCH /:id/restore and is protected", () => {

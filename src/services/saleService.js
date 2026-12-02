@@ -2,8 +2,8 @@ const prisma = require("../config/prisma");
 const {
   ConflictError,
   NotFoundError,
-  UnauthorizedError,
 } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
 
 // =========================
 // CREATE SALE
@@ -12,11 +12,7 @@ const {
 // from the request body. items are already checked by Zod (at least one,
 // each with a positive integer productId and quantity).
 const createSale = async ({ userId, items }) => {
-  const sellerId = Number(userId);
-
-  if (!Number.isInteger(sellerId) || sellerId <= 0) {
-    throw new UnauthorizedError("A logged-in user is required to record a sale");
-  }
+  const sellerId = requireUserId(userId, "record a sale");
 
   const result = await prisma.$transaction(async (tx) => {
     let totalAmount = 0;
@@ -126,6 +122,7 @@ const createSale = async ({ userId, items }) => {
           quantity,
           type: "OUT",
           reference: `SALE-${sale.id}`,
+          userId: sellerId,
         },
       });
     }

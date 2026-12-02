@@ -6,11 +6,14 @@ const inventoryService = require("../services/inventoryService");
 // STOCK IN
 const stockIn = async (req, res) => {
   const { productId, quantity, reference } = req.body;
+  // Who moved the stock is the logged-in user, never a value from the body.
+  const userId = req.user.id;
 
   const result = await inventoryService.stockIn({
     productId,
     quantity,
     reference,
+    userId,
   });
 
   res.status(201).json({ 
@@ -21,11 +24,14 @@ const stockIn = async (req, res) => {
 // STOCK OUT
 const stockOut = async (req, res) => {
   const { productId, quantity, reference } = req.body;
+  // Who moved the stock is the logged-in user, never a value from the body.
+  const userId = req.user.id;
 
   const result = await inventoryService.stockOut({
     productId,
     quantity,
     reference,
+    userId,
   });
 
   res.status(200).json({ data: result });

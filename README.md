@@ -156,6 +156,27 @@ curl -X POST http://localhost:5000/api/sales \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
 
+### Who made each record
+
+Every sale, purchase and stock movement is recorded for the **logged-in
+user** (the one in the token). A `userId` sent in the request body is
+ignored, so nobody can record something in another person's name.
+
+| Record                                   | Saved as                     | Set from        |
+| ---------------------------------------- | ---------------------------- | --------------- |
+| Sale (`POST /api/sales`)                 | `sales.user_id`              | the token       |
+| Purchase (`POST /api/purchase`)          | `purchases.user_id`          | the token       |
+| Stock in / out (`POST /api/inventory/…`) | `inventory_movements.userId` | the token       |
+| Stock moved by a sale or purchase        | `inventory_movements.userId` | same as above   |
+
+- `POST /api/purchase` takes `{ "supplierId": 1, "items": [...] }`; it no
+  longer needs a `userId`.
+- `PUT /api/purchase/:id` can only change the supplier
+  (`{ "supplierId": 2 }`). Who recorded the purchase never changes.
+- `GET /api/inventory/movements` shows who moved the stock as
+  `"user": { "id": 7, "name": "Ama" }`. Movements recorded before this
+  feature have `"user": null`.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.

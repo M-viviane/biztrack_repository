@@ -126,9 +126,10 @@ model users {
   created_at DateTime? @default(now())
   updated_at DateTime? @updatedAt
 
-  roles     roles?     @relation(fields: [role_id], references: [id])
-  purchases purchases[]
-  sales     sales[]
+  roles              roles?              @relation(fields: [role_id], references: [id])
+  purchases          purchases[]
+  sales              sales[]
+  inventoryMovements InventoryMovement[]
 }
 
 model Inventory {
@@ -153,11 +154,17 @@ model InventoryMovement {
   type      InventoryMovementType
   reference String?
   createdAt DateTime               @default(now())
+  // Who moved the stock (the logged-in user). Null only for movements
+  // recorded before this column existed. Restrict: a user with stock
+  // history cannot be deleted, so the record stays accountable.
+  userId    Int?
 
   product product @relation(fields: [productId], references: [id])
+  user    users?  @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([productId])
   @@index([type])
+  @@index([userId])
   @@map("inventory_movements")
 }
 

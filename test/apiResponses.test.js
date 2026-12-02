@@ -185,7 +185,7 @@ test("invalid request bodies are a 400 VALIDATION_ERROR with field details", asy
     ["POST", "/api/inventory/stock-out", { quantity: 2 }, ["productId"]],
     ["POST", "/api/sales", { items: [] }, ["items"]],
     ["POST", "/api/purchase", { supplierId: 1, userId: 1, items: [{ productId: 1, quantity: 1, unitCost: -1 }] }, ["items.0.unitCost"]],
-    ["PUT", "/api/purchase/1", { supplierId: 1 }, ["userId"]],
+    ["PUT", "/api/purchase/1", { userId: 2 }, ["supplierId"]],
   ];
 
   for (const [method, url, body, fields] of cases) {
