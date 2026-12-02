@@ -7,18 +7,20 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 const express = require("express");
 
 // The only routes anyone may call without logging in.
+// Refresh and logout prove who you are with the refresh token instead.
 const PUBLIC_ROUTES = new Set([
   "GET /api/healthroutes/",
   "POST /api/auth/register",
   "POST /api/auth/login",
+  "POST /api/auth/refresh",
+  "POST /api/auth/logout",
 ]);
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: any database call fails, so nothing real is touched ----
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
@@ -31,7 +33,10 @@ require.cache[prismaPath] = {
   id: prismaPath,
   filename: prismaPath,
   loaded: true,
-  exports: new Proxy({}, { get: () => failingModel }),
+  // Except the auth middleware's user lookup, answered by the session helper.
+  exports: new Proxy({}, {
+    get: (_target, name) => (name === "users" ? withSessionUsers(failingModel) : failingModel),
+  }),
 };
 
 // ---- Record where each router is mounted (Express 5 does not keep it) ----
@@ -99,7 +104,6 @@ const call = (key, token) => {
   return fetch(url, { method, headers, body });
 };
 
-const tokenFor = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
 
 // ---- Sanity: the route list is complete --------------------------------
 test("every router mounted in app.js was found", () => {
@@ -111,7 +115,7 @@ test("every router mounted in app.js was found", () => {
 });
 
 // ---- Criterion 2: every non-public route uses authMiddleware -----------
-test("every route except health/auth login+register uses authMiddleware", () => {
+test("every route except the public ones uses authMiddleware", () => {
   const missing = routes
     .filter((r) => !PUBLIC_ROUTES.has(r.key))
     .filter((r) => !r.handlers.includes(authMiddleware))

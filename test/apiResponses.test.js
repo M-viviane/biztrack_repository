@@ -9,10 +9,9 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma ---------------------------------------------------------
 // Default answers for any model; tests override single methods in `overrides`.
@@ -54,6 +53,8 @@ const fakePrisma = new Proxy(
       // Like the real client: models are lowerCamelCase (prisma.inventory),
       // so prisma.Inventory does not exist.
       if (typeof name !== "string" || /^[A-Z]/.test(name)) return undefined;
+      // The auth middleware's user lookup is answered by the session helper.
+      if (name === "users") return withSessionUsers(model(name));
       return model(name);
     },
   }
@@ -89,7 +90,7 @@ beforeEach(() => {
   overrides = {};
 });
 
-const token = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
+const token = (role) => tokenFor(role);
 
 const request = async (method, url, { role = "ADMIN", body } = {}) => {
   const headers = { "Content-Type": "application/json" };

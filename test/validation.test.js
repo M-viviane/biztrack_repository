@@ -10,11 +10,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 const { z } = require("zod");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: any database call fails, so nothing real is touched ----
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
@@ -27,7 +26,10 @@ require.cache[prismaPath] = {
   id: prismaPath,
   filename: prismaPath,
   loaded: true,
-  exports: new Proxy({}, { get: () => failingModel }),
+  // Except the auth middleware's user lookup, answered by the session helper.
+  exports: new Proxy({}, {
+    get: (_target, name) => (name === "users" ? withSessionUsers(failingModel) : failingModel),
+  }),
 };
 
 const validate = require("../src/middleware/validator");
@@ -211,7 +213,7 @@ test("every route with a URL parameter rejects a bad value with 400", async () =
   const withParams = routes.filter((r) => r.path.includes("/:"));
   assert.ok(withParams.length >= 15, `found only ${withParams.length}`);
 
-  const token = jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET);
+  const token = tokenFor("ADMIN");
   const notChecked = [];
 
   for (const r of withParams) {
@@ -234,8 +236,12 @@ test("every route with a URL parameter rejects a bad value with 400", async () =
 // ---- Every route with a body is validated ----------------------------------
 test("every POST/PUT/PATCH route with a body rejects an invalid one with 400", async () => {
   // Routes that take no body at all.
-  const NO_BODY = new Set(["PATCH /api/products/:id/restore"]);
-  const token = jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET);
+  const NO_BODY = new Set([
+    "PATCH /api/products/:id/restore",
+    "PATCH /api/users/:id/deactivate",
+    "PATCH /api/users/:id/activate",
+  ]);
+  const token = tokenFor("ADMIN");
   const notChecked = [];
 
   for (const r of routes) {

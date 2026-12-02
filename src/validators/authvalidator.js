@@ -19,14 +19,24 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+// Refresh tokens are 32 random bytes in base64url: exactly 43 characters.
+const refreshTokenSchema = z.object({
+  refreshToken: z
+    .string({ error: "refreshToken is required" })
+    .regex(/^[A-Za-z0-9_-]{43}$/, "refreshToken is not valid"),
+});
+
 // Ready to pass to validate()
 const authRequests = {
   register: { body: registerSchema },
   login: { body: loginSchema },
+  refresh: { body: refreshTokenSchema },
+  logout: { body: refreshTokenSchema },
 };
 
 module.exports = {
   registerSchema,
   loginSchema,
+  refreshTokenSchema,
   authRequests,
 };

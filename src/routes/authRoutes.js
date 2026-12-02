@@ -27,6 +27,11 @@ router.post(
   authController.login
 );
 
+// Refresh and logout need no access token (it may already have expired):
+// the refresh token in the body proves who the caller is.
+router.post("/refresh", validate(authRequests.refresh), authController.refresh);
+router.post("/logout", validate(authRequests.logout), authController.logout);
+
 
 // ===============================
 // PROTECTED ROUTES

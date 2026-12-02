@@ -7,10 +7,10 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
+const { signAccessToken } = require("../src/utils/jwt");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // Users in the fake database. The STAFF member (7) will try to pass
 // themselves off as the ADMIN (1) or the MANAGER (8).
@@ -45,9 +45,11 @@ const fakeModels = {
   sales: { create: record("sales") },
   sale_items: { create: record("sale_items") },
   suppliers: { findUnique: async ({ where }) => ({ id: where.id }) },
-  users: {
+  // The services' own "does this user exist" check; the auth middleware's
+  // lookup is answered by the session helper (see tokenFor below).
+  users: withSessionUsers({
     findUnique: async ({ where }) => ([1, 7, 8].includes(where.id) ? { id: where.id } : null),
-  },
+  }),
   purchases: {
     create: record("purchases"),
     findUnique: async ({ where }) => ({ id: where.id, supplier_id: 1, user_id: MANAGER.id }),
@@ -92,11 +94,13 @@ const as = (user) => ({
   get: (url) => send("GET", url, user),
 });
 
+// A user given as { token } is used as is (e.g. a user not in the database).
 const send = async (method, url, user, body) => {
+  const token = user.token ?? tokenFor(user.role, { id: user.id });
   const res = await fetch(baseUrl + url, {
     method,
     headers: {
-      Authorization: `Bearer ${jwt.sign(user, TEST_SECRET)}`,
+      Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -241,13 +245,14 @@ test("services refuse to record anything without a user id (401)", async () => {
 });
 
 test("a token for a user that no longer exists cannot record a purchase (401)", async () => {
-  const ghost = { id: 99, role: "MANAGER" };
+  // Signed for user 99, who is not in the database.
+  const ghost = { token: signAccessToken({ id: 99, tokenVersion: 0 }) };
   const res = await as(ghost).post("/api/purchase", {
     supplierId: 2,
     items: [{ productId: 3, quantity: 1, unitCost: 100 }],
   });
 
   assert.equal(res.status, 401);
-  assert.equal(res.body.error.message, "Your account no longer exists");
+  assert.match(res.body.error.message, /no longer exists/);
   assert.equal(writesTo("purchases").length, 0);
 });

@@ -11,6 +11,7 @@ const getAllUsers = async () => {
       name: true,
       email: true,
       role_id: true,
+      isActive: true,
       created_at: true,
       updated_at: true,
 

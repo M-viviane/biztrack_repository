@@ -1,7 +1,7 @@
 const { idParams } = require("./common");
 
-// Users are only read through the API (no create/update endpoints),
-// so the only input to check is the :id in the URL.
+// The only input on user routes is the :id in the URL
+// (deactivate / activate take no body).
 
 // Ready to pass to validate()
 const userRequests = {

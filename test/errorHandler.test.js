@@ -8,10 +8,9 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: each test decides what product.create does ------------
 let createImpl;
@@ -26,6 +25,7 @@ require.cache[prismaPath] = {
   filename: prismaPath,
   loaded: true,
   exports: {
+    users: withSessionUsers(), // the logged-in user, for the auth middleware
     product: {
       create: (args) => createImpl(args),
       findMany: async () => [{ id: 1, name: "Soap", isActive: true }],
@@ -85,7 +85,7 @@ beforeEach(() => {
   createImpl = async ({ data }) => ({ id: 1, ...data });
 });
 
-const token = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
+const token = (role) => tokenFor(role);
 
 const request = async (method, url, { role, body, rawBody } = {}) => {
   const headers = { "Content-Type": "application/json" };

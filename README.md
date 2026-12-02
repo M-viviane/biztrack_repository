@@ -102,7 +102,8 @@ SET role_id = (SELECT id FROM roles WHERE name = 'ADMIN')
 WHERE email = 'you@example.com';
 ```
 
-Log in again afterwards so your new token carries the ADMIN role.
+The new role applies on the user's next request: roles are read from the
+database on every request, not from the token.
 
 ## npm scripts
 
@@ -128,14 +129,18 @@ curl -X POST http://localhost:5000/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{"name":"Ama","email":"ama@example.com","password":"a-good-password"}'
 
-# 2. Log in to get a token
+# 2. Log in to get an access token and a refresh token
 curl -X POST http://localhost:5000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ama@example.com","password":"a-good-password"}'
-# {"data":{"user":{...},"token":"eyJ..."}}
+# {"data":{"user":{...},"accessToken":"eyJ...","refreshToken":"q3V...","expiresIn":900}}
 ```
 
-Send the token on every other request. It is valid for **1 day**.
+Emails are trimmed and lower-cased, so ` Ama@Example.com` and
+`ama@example.com` are the same account.
+
+Send the **access token** on every other request. It is valid for
+**15 minutes**.
 
 ```bash
 curl http://localhost:5000/api/products \
@@ -144,6 +149,54 @@ curl http://localhost:5000/api/products \
 
 Without a valid token you get **401**. With a role that is not allowed you
 get **403**.
+
+### Stay logged in: refresh and log out
+
+When the access token expires (401), swap the **refresh token** for a new
+pair. Each refresh token works **once**: always keep the new one.
+
+```bash
+curl -X POST http://localhost:5000/api/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"q3V..."}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"Zx9...","expiresIn":900}}
+
+# Log out: ends this login (no access token needed). Always 204.
+curl -X POST http://localhost:5000/api/auth/logout \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"Zx9..."}'
+```
+
+| Token         | Lifetime                                                   | Stored                                                         |
+| ------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| Access token  | 15 minutes                                                 | By the client only. A JWT with just `sub` (user id) and `tokenVersion` |
+| Refresh token | 7 days, renewed on each use (`REFRESH_TOKEN_TTL_DAYS`)     | By the client; the database keeps only a SHA-256 hash (`refresh_tokens`) |
+
+- **Reuse is detected.** Using a refresh token a second time (for example a
+  stolen copy) is refused and ends that whole login, so the thief and the real
+  user both have to log in again. The user's other devices stay logged in.
+- **The user is checked on every request.** The auth middleware loads the
+  user from the database, so a role change applies at once, and a
+  deactivated user, or a token issued before their access was revoked, gets
+  **401**.
+- Passwords are hashed with **bcrypt, cost 12**. Older cost-10 hashes are
+  upgraded automatically the next time that user logs in.
+
+### Revoke a user's access (when someone leaves)
+
+```bash
+curl -X PATCH http://localhost:5000/api/users/12/deactivate \
+  -H "Authorization: Bearer <admin access token>"
+```
+
+This takes effect **immediately**, in one transaction: the user is marked
+inactive, their `tokenVersion` is raised (so every access token they hold
+stops working on their next request), and all their refresh tokens are
+revoked. They can no longer log in. Their sales, purchases and stock
+movements are kept.
+
+`PATCH /api/users/:id/activate` lets them log in again; their old tokens stay
+invalid. An admin cannot deactivate their own account (**409**).
 
 ### Record a sale
 
@@ -186,6 +239,8 @@ ignored, so nobody can record something in another person's name.
 | GET    | `/api/healthroutes`                           | Public             |
 | POST   | `/api/auth/register`                          | Public             |
 | POST   | `/api/auth/login`                             | Public             |
+| POST   | `/api/auth/refresh`                           | Public (refresh token in body) |
+| POST   | `/api/auth/logout`                            | Public (refresh token in body) |
 | GET    | `/api/auth/profile`                           | Any logged-in user |
 | GET    | `/api/products`                               | Everyone           |
 | GET    | `/api/products/:id`                           | Everyone           |
@@ -227,9 +282,11 @@ ignored, so nobody can record something in another person's name.
 | GET    | `/api/dashboard`                              | ADMIN, MANAGER     |
 | GET    | `/api/users`                                  | ADMIN              |
 | GET    | `/api/users/:id`                              | ADMIN              |
+| PATCH  | `/api/users/:id/deactivate`                   | ADMIN              |
+| PATCH  | `/api/users/:id/activate`                     | ADMIN              |
 | GET    | `/api/admin/users`                            | ADMIN              |
 
-A test (`test/authCoverage.test.js`) checks that every route except the three
+A test (`test/authCoverage.test.js`) checks that every route except the
 public ones needs a login. If you add a route without `authMiddleware`, the
 tests fail.
 
@@ -273,7 +330,7 @@ A failed response always has the same shape:
 | Status | `code`             | When                                                       |
 | ------ | ------------------ | ---------------------------------------------------------- |
 | 400    | `VALIDATION_ERROR` | Invalid body (checked with Zod), invalid JSON or invalid id |
-| 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
+| 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password; deactivated user; revoked session; used or unknown refresh token |
 | 403    | `FORBIDDEN`        | Your role is not allowed                                   |
 | 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
 | 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
@@ -356,6 +413,7 @@ Settings (in `.env`, checked at startup; a bad value stops the app):
 | `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                |
 | `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                             |
 | `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                              |
+| `REFRESH_TOKEN_TTL_DAYS`     | `7`      | Days a refresh token stays valid if unused (1-90)                                       |
 
 Notes:
 

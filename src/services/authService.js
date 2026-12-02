@@ -5,14 +5,32 @@ const {
   ConflictError,
   UnauthorizedError,
 } = require("../utils/AppError");
+const sessionService = require("./sessionService");
 
-const { generateToken } = require("../utils/jwt");
+// bcrypt work factor. Older hashes (cost 10) are upgraded on next login.
+const BCRYPT_COST = 12;
+
+// The validators already do this; repeated here so the service is safe
+// whoever calls it. "  Ana@Shop.COM " and "ana@shop.com" are one account.
+const normalizeEmail = (email) => String(email).trim().toLowerCase();
+
+// Compared against when the email is unknown, so a wrong email takes as
+// long as a wrong password and does not reveal which emails exist.
+let dummyHash;
+const getDummyHash = async () => {
+  dummyHash ??= await bcrypt.hash("not-a-real-password", BCRYPT_COST);
+  return dummyHash;
+};
+
+// Never send the password hash or the token version to the client.
+const toPublicUser = ({ password: _password, tokenVersion: _tokenVersion, ...user }) => user;
 
 // ===============================
 // REGISTER USER
 // ===============================
 
 const registerUser = async ({ name, email, password }) => {
+  email = normalizeEmail(email);
 
   // Check if user already exists
   const existingUser = await prisma.users.findUnique({
@@ -37,8 +55,7 @@ const registerUser = async ({ name, email, password }) => {
     throw new Error("STAFF role not found");
   }
 
-  // Hash password
-  const hashedPassword = await bcrypt.hash(password, 10);
+  const hashedPassword = await bcrypt.hash(password, BCRYPT_COST);
 
   // Create user with STAFF role
   const user = await prisma.users.create({
@@ -53,10 +70,7 @@ const registerUser = async ({ name, email, password }) => {
     }
   });
 
-  // Remove password from response
-  const { password: _, ...userWithoutPassword } = user;
-
-  return userWithoutPassword;
+  return toPublicUser(user);
 };
 
 
@@ -65,52 +79,60 @@ const registerUser = async ({ name, email, password }) => {
 // ===============================
 
 const loginUser = async ({ email, password }) => {
-
-  // Find user by email and include role
   const user = await prisma.users.findUnique({
     where: {
-      email
+      email: normalizeEmail(email)
     },
     include: {
       roles: true
     }
   });
 
-  // User not found
-  if (!user) {
-    throw new UnauthorizedError("Invalid email or password");
-  }
-
-  // Check if password exists
-  if (!user.password) {
-    throw new UnauthorizedError("Invalid email or password");
-  }
-
-  // Compare password
+  // Same work and same message whether the email or the password is wrong.
   const passwordMatch = await bcrypt.compare(
     password,
-    user.password
+    user?.password || (await getDummyHash())
   );
 
-  // Wrong password
-  if (!passwordMatch) {
+  if (!user || !user.password || !passwordMatch) {
     throw new UnauthorizedError("Invalid email or password");
   }
 
-  // Generate JWT
-  const token = generateToken(user);
+  // Checked after the password, so this message only reaches the owner.
+  if (!user.isActive) {
+    throw new UnauthorizedError("Your account has been deactivated.");
+  }
 
-  // Remove password
-  const { password: _, ...userWithoutPassword } = user;
+  // Upgrade an old, weaker hash now that we know the password.
+  if (bcrypt.getRounds(user.password) < BCRYPT_COST) {
+    await prisma.users.update({
+      where: { id: user.id },
+      data: { password: await bcrypt.hash(password, BCRYPT_COST) },
+    });
+  }
+
+  const tokens = await sessionService.startSession(user);
 
   return {
-    user: userWithoutPassword,
-    token
+    user: toPublicUser(user),
+    ...tokens,
   };
 };
 
+// ===============================
+// REFRESH AND LOGOUT
+// ===============================
+
+const refresh = ({ refreshToken }) => sessionService.refreshSession(refreshToken);
+
+const logout = ({ refreshToken }) => sessionService.endSession(refreshToken);
+
 
 module.exports = {
+  BCRYPT_COST,
+  normalizeEmail,
   registerUser,
-  loginUser
+  loginUser,
+  refresh,
+  logout,
 };

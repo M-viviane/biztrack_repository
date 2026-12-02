@@ -125,11 +125,38 @@ model users {
   role_id    Int?
   created_at DateTime? @default(now())
   updated_at DateTime? @updatedAt
+  // false = the person left: every login, refresh and request is refused.
+  isActive     Boolean @default(true)
+  // Part of every access token. Raising it makes all of this user's
+  // access tokens invalid at once (used when an admin deactivates them).
+  tokenVersion Int     @default(0)
 
   roles              roles?              @relation(fields: [role_id], references: [id])
   purchases          purchases[]
   sales              sales[]
   inventoryMovements InventoryMovement[]
+  refreshTokens      RefreshToken[]
+}
+
+// One row per refresh token. Only a SHA-256 hash of the token is stored,
+// so a database leak does not give anyone a usable token.
+// All tokens from one login share a familyId. Using a token revokes it and
+// issues a new one in the same family. If a revoked token is used again
+// (stolen and replayed), the whole family is revoked.
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  tokenHash String    @unique @db.VarChar(64)
+  familyId  String    @db.Uuid
+  expiresAt DateTime  @db.Timestamptz(6)
+  revokedAt DateTime? @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+
+  user users @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
 }
 
 model Inventory {

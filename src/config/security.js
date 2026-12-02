@@ -63,6 +63,10 @@ const schema = z
     // Whole API: max requests per IP in the window.
     API_RATE_LIMIT_MAX: positiveInt(300),
     API_RATE_LIMIT_WINDOW_MS: positiveInt(15 * 60 * 1000), // 15 minutes
+
+    // How long a refresh token stays valid if it is not used (days).
+    // Each refresh gives a new token with a fresh lifetime.
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
   })
   .refine(
     (config) => config.NODE_ENV !== "production" || config.CORS_ORIGINS.length > 0,

@@ -27,4 +27,23 @@ router.get(
   userController.getUserById
 );
 
+// DEACTIVATE USER (ADMIN only): the person can no longer use the system,
+// effective immediately (their tokens stop working on the next request).
+router.patch(
+  "/:id/deactivate",
+  authMiddleware,
+  roleMiddleware("ADMIN"),
+  validate(userRequests.byId),
+  userController.deactivateUser
+);
+
+// ACTIVATE USER (ADMIN only): lets them log in again.
+router.patch(
+  "/:id/activate",
+  authMiddleware,
+  roleMiddleware("ADMIN"),
+  validate(userRequests.byId),
+  userController.activateUser
+);
+
 module.exports = router;

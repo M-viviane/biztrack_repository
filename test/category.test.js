@@ -5,10 +5,9 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma ----------------------------------------------------------
 let categories;
@@ -30,6 +29,7 @@ const withProducts = (category, include) => {
 };
 
 const fakePrisma = {
+  users: withSessionUsers(), // the logged-in user, for the auth middleware
   categories: {
     create: async ({ data }) => {
       const row = { id: categories.length + 1, ...data };
@@ -94,7 +94,7 @@ beforeEach(() => {
 
 const request = async (method, url, { role = "ADMIN", body } = {}) => {
   const headers = { "Content-Type": "application/json" };
-  if (role) headers.Authorization = `Bearer ${jwt.sign({ id: 1, role }, TEST_SECRET)}`;
+  if (role) headers.Authorization = `Bearer ${tokenFor(role)}`;
   const res = await fetch(baseUrl + url, {
     method,
     headers,
