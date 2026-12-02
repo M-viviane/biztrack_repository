@@ -384,15 +384,26 @@ need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 - **Husky + lint-staged** run both on the files you commit. If ESLint finds
   an error the commit is stopped, so fix it and commit again.
 
-Run `npm run lint` before you open a pull request.
+Run `npm run lint` before you open a pull request. It fails on any warning,
+and on `console.log` in `src/` (use `console.info`, `console.warn` or
+`console.error` for real server logs).
+
+### Continuous integration (CI)
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and
+`npm test` on Node 20, 22 and 24 for every pull request and every push to
+`develop` and `main`. The results show on the pull request; merge only when
+all checks are green.
 
 ## Contributing
 
 1. Pick an issue from the [project board](https://github.com/users/M-viviane/projects/2).
 2. Branch from `develop`: `git switch develop && git pull && git switch -c fix/bt-0xx-short-name`
 3. Make the change, add or update tests, then run `npm test` and `npm run lint`.
-4. Push and open a pull request **into `develop`** (not `main`).
-5. Pull requests into `develop` do not close issues automatically, so close
+4. Push and open a pull request **into `develop`** (not `main`). Do not push
+   to `develop` directly: the pull request is where the review and CI happen.
+5. Merge after a teammate has approved it and CI is green.
+6. Pull requests into `develop` do not close issues automatically, so close
    the issue by hand after the merge.
 
 ## License
