@@ -118,6 +118,7 @@ database on every request, not from the token.
 | `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
 | `npm run db:seed`        | Add the roles the app needs                                  |
+| `npm run smoke:sessions` | Smoke-test login sessions on a running server (see Testing)  |
 
 ## Using the API
 
@@ -454,6 +455,23 @@ npm test
 
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
+
+### Smoke test on a running server (e.g. staging)
+
+After deploying, check login sessions end to end on the real server:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:sessions
+```
+
+It registers a throwaway user (`smoke-<time>@example.com`), checks login,
+the 15-minute token, refresh rotation, reuse detection, logout, and that an
+admin deactivating the user cuts off access at once. It prints PASS/FAIL for
+each check and exits with code 1 if any fail. The throwaway user is left
+**deactivated** (the API has no delete). Run `npm run db:migrate` on the
+server first.
 
 ## Code quality
 
