@@ -33,9 +33,7 @@
       {
         "description": "ensure table \"Product\" does not exist",
         "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
-        "params": [
-          "\"public\".\"Product\""
-        ]
+        "params": ["\"public\".\"Product\""]
       }
     ],
     "execute": [
@@ -49,9 +47,7 @@
       {
         "description": "verify table \"Product\" exists",
         "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
-        "params": [
-          "\"public\".\"Product\""
-        ]
+        "params": ["\"public\".\"Product\""]
       }
     ]
   },
@@ -72,11 +68,7 @@
       {
         "description": "ensure constraint \"Product_sku_key\" does not exist",
         "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
-        "params": [
-          "Product_sku_key",
-          "public",
-          "\"public\".\"Product\""
-        ]
+        "params": ["Product_sku_key", "public", "\"public\".\"Product\""]
       }
     ],
     "execute": [
@@ -89,11 +81,7 @@
       {
         "description": "verify constraint \"Product_sku_key\" exists",
         "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
-        "params": [
-          "Product_sku_key",
-          "public",
-          "\"public\".\"Product\""
-        ]
+        "params": ["Product_sku_key", "public", "\"public\".\"Product\""]
       }
     ]
   }

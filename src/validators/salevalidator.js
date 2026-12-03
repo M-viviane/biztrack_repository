@@ -9,7 +9,7 @@ const createSaleSchema = z.object({
       z.object({
         productId: positiveInt("productId"),
         quantity: positiveInt("Quantity"),
-      })
+      }),
     )
     .min(1, "Sale must contain at least one item"),
 });

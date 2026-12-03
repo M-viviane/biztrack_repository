@@ -23,7 +23,12 @@ const { createFakeUserDb } = require("./helpers/fakeUserDb");
 // are swapped for fresh ones before each test.
 const fakePrisma = {};
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
-require.cache[prismaPath] = { id: prismaPath, filename: prismaPath, loaded: true, exports: fakePrisma };
+require.cache[prismaPath] = {
+  id: prismaPath,
+  filename: prismaPath,
+  loaded: true,
+  exports: fakePrisma,
+};
 
 const app = require("../src/app");
 const { hashPassword } = require("../src/utils/password");
@@ -48,8 +53,30 @@ beforeEach(() => {
   db = createFakeUserDb();
   Object.assign(fakePrisma, db.prisma);
   db.state.users.push(
-    { id: 1, name: "Owner", email: "owner@shop.com", password: adminHash, role_id: 1, isActive: true, tokenVersion: 0, mustChangePassword: false, created_at: new Date(), updated_at: new Date() },
-    { id: 2, name: "Manager", email: "manager@shop.com", password: adminHash, role_id: 2, isActive: true, tokenVersion: 0, mustChangePassword: false, created_at: new Date(), updated_at: new Date() }
+    {
+      id: 1,
+      name: "Owner",
+      email: "owner@shop.com",
+      password: adminHash,
+      role_id: 1,
+      isActive: true,
+      tokenVersion: 0,
+      mustChangePassword: false,
+      created_at: new Date(),
+      updated_at: new Date(),
+    },
+    {
+      id: 2,
+      name: "Manager",
+      email: "manager@shop.com",
+      password: adminHash,
+      role_id: 2,
+      isActive: true,
+      tokenVersion: 0,
+      mustChangePassword: false,
+      created_at: new Date(),
+      updated_at: new Date(),
+    },
   );
 });
 
@@ -66,9 +93,11 @@ const send = async (method, url, { token, body } = {}) => {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };
 
-const login = (email, password) => send("POST", "/api/auth/login", { body: { email, password } });
+const login = (email, password) =>
+  send("POST", "/api/auth/login", { body: { email, password } });
 
-const adminToken = async () => (await login("owner@shop.com", ADMIN_PASSWORD)).body.data.accessToken;
+const adminToken = async () =>
+  (await login("owner@shop.com", ADMIN_PASSWORD)).body.data.accessToken;
 
 // Admin creates a STAFF user; returns { id, email, temporaryPassword }.
 const createStaff = async (token, email = "ama@shop.com") => {
@@ -77,7 +106,11 @@ const createStaff = async (token, email = "ama@shop.com") => {
     body: { name: "Ama", email, role: "STAFF" },
   });
   assert.equal(res.status, 201, JSON.stringify(res.body));
-  return { id: res.body.data.user.id, email, temporaryPassword: res.body.data.temporaryPassword };
+  return {
+    id: res.body.data.user.id,
+    email,
+    temporaryPassword: res.body.data.temporaryPassword,
+  };
 };
 
 const userRow = (id) => db.state.users.find((u) => u.id === id);
@@ -85,7 +118,11 @@ const userRow = (id) => db.state.users.find((u) => u.id === id);
 // ---- No public sign-up, one users API ---------------------------------------------
 test("public POST /api/auth/register no longer exists (404)", async () => {
   const res = await send("POST", "/api/auth/register", {
-    body: { name: "Mallory", email: "mallory@evil.com", password: "let-me-in-please" },
+    body: {
+      name: "Mallory",
+      email: "mallory@evil.com",
+      password: "let-me-in-please",
+    },
   });
   assert.equal(res.status, 404);
   assert.equal(db.state.users.length, 2);
@@ -99,7 +136,17 @@ test("/api/admin/users is merged into /api/users", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.data.length, 2);
   // What the old admin list showed, plus the account flags; never secrets.
-  for (const key of ["id", "name", "email", "role_id", "roles", "isActive", "mustChangePassword", "created_at", "updated_at"]) {
+  for (const key of [
+    "id",
+    "name",
+    "email",
+    "role_id",
+    "roles",
+    "isActive",
+    "mustChangePassword",
+    "created_at",
+    "updated_at",
+  ]) {
     assert.ok(key in res.body.data[0], key);
   }
   assert.equal(res.body.data[0].password, undefined);
@@ -107,7 +154,8 @@ test("/api/admin/users is merged into /api/users", async () => {
 });
 
 test("only an ADMIN can use the user endpoints (403 for MANAGER)", async () => {
-  const token = (await login("manager@shop.com", ADMIN_PASSWORD)).body.data.accessToken;
+  const token = (await login("manager@shop.com", ADMIN_PASSWORD)).body.data
+    .accessToken;
 
   const calls = [
     ["GET", "/api/users"],
@@ -161,9 +209,16 @@ test("an ADMIN creates a user with a role and gets a one-time temporary password
 test("creating a user: bad input is 400, a used email is 409", async () => {
   const token = await adminToken();
 
-  const bad = await send("POST", "/api/users", { token, body: { name: "", email: "nope", role: "OWNER" } });
+  const bad = await send("POST", "/api/users", {
+    token,
+    body: { name: "", email: "nope", role: "OWNER" },
+  });
   assert.equal(bad.status, 400);
-  assert.deepEqual(bad.body.error.details.map((d) => d.field).sort(), ["email", "name", "role"]);
+  assert.deepEqual(bad.body.error.details.map((d) => d.field).sort(), [
+    "email",
+    "name",
+    "role",
+  ]);
 
   const taken = await send("POST", "/api/users", {
     token,
@@ -186,7 +241,9 @@ test("with a temporary password, a user can only see their profile and change it
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.error.code, "PASSWORD_CHANGE_REQUIRED");
 
-  const profile = await send("GET", "/api/auth/profile", { token: accessToken });
+  const profile = await send("GET", "/api/auth/profile", {
+    token: accessToken,
+  });
   assert.equal(profile.status, 200);
   assert.equal(profile.body.data.mustChangePassword, true);
 });
@@ -204,14 +261,20 @@ test("changing the password unlocks the account and ends other sessions", async 
 
   const same = await send("POST", "/api/auth/change-password", {
     token: first.accessToken,
-    body: { currentPassword: staff.temporaryPassword, newPassword: staff.temporaryPassword },
+    body: {
+      currentPassword: staff.temporaryPassword,
+      newPassword: staff.temporaryPassword,
+    },
   });
   assert.equal(same.status, 400);
   assert.equal(same.body.error.code, "VALIDATION_ERROR");
 
   const ok = await send("POST", "/api/auth/change-password", {
     token: first.accessToken,
-    body: { currentPassword: staff.temporaryPassword, newPassword: "my-own-password" },
+    body: {
+      currentPassword: staff.temporaryPassword,
+      newPassword: "my-own-password",
+    },
   });
   assert.equal(ok.status, 200);
   const fresh = ok.body.data;
@@ -222,8 +285,19 @@ test("changing the password unlocks the account and ends other sessions", async 
   const after = await send("GET", "/api/users", { token: fresh.accessToken });
   assert.equal(after.body.error.code, "FORBIDDEN");
   // Tokens from before the change are dead.
-  assert.equal((await send("GET", "/api/auth/profile", { token: first.accessToken })).status, 401);
-  assert.equal((await send("POST", "/api/auth/refresh", { body: { refreshToken: first.refreshToken } })).status, 401);
+  assert.equal(
+    (await send("GET", "/api/auth/profile", { token: first.accessToken }))
+      .status,
+    401,
+  );
+  assert.equal(
+    (
+      await send("POST", "/api/auth/refresh", {
+        body: { refreshToken: first.refreshToken },
+      })
+    ).status,
+    401,
+  );
   // Only the new password works.
   assert.equal((await login(staff.email, staff.temporaryPassword)).status, 401);
   assert.equal((await login(staff.email, "my-own-password")).status, 200);
@@ -234,24 +308,56 @@ test("an ADMIN changes a role and it applies on the user's next request", async 
   const token = await adminToken();
   const manager = (await login("manager@shop.com", ADMIN_PASSWORD)).body.data;
 
-  const res = await send("PATCH", "/api/users/2/role", { token, body: { role: "STAFF" } });
+  const res = await send("PATCH", "/api/users/2/role", {
+    token,
+    body: { role: "STAFF" },
+  });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.roles.name, "STAFF");
 
   // Same token, no new login: the role comes from the database.
-  const profile = await send("GET", "/api/auth/profile", { token: manager.accessToken });
+  const profile = await send("GET", "/api/auth/profile", {
+    token: manager.accessToken,
+  });
   assert.equal(profile.body.data.role, "STAFF");
 });
 
 test("changing a role: not your own (409), unknown user (404), bad role (400)", async () => {
   const token = await adminToken();
 
-  assert.equal((await send("PATCH", "/api/users/1/role", { token, body: { role: "STAFF" } })).status, 409);
+  assert.equal(
+    (
+      await send("PATCH", "/api/users/1/role", {
+        token,
+        body: { role: "STAFF" },
+      })
+    ).status,
+    409,
+  );
   assert.equal(userRow(1).role_id, 1, "the only admin is still an admin");
 
-  assert.equal((await send("PATCH", "/api/users/99/role", { token, body: { role: "STAFF" } })).status, 404);
-  assert.equal((await send("PATCH", "/api/users/2/role", { token, body: { role: "owner" } })).status, 400);
-  assert.equal((await send("PATCH", "/api/users/2/role", { token, body: {} })).status, 400);
+  assert.equal(
+    (
+      await send("PATCH", "/api/users/99/role", {
+        token,
+        body: { role: "STAFF" },
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await send("PATCH", "/api/users/2/role", {
+        token,
+        body: { role: "owner" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await send("PATCH", "/api/users/2/role", { token, body: {} })).status,
+    400,
+  );
 });
 
 // ---- Deactivate / reactivate ---------------------------------------------------------
@@ -282,9 +388,24 @@ test("a forced reset logs the user out everywhere and sets a temporary password"
   assert.match(temporaryPassword, /^[A-Za-z0-9_-]{16}$/);
 
   // Logged out everywhere, at once.
-  assert.equal((await send("GET", "/api/auth/profile", { token: manager.accessToken })).status, 401);
-  assert.equal((await send("POST", "/api/auth/refresh", { body: { refreshToken: manager.refreshToken } })).status, 401);
-  assert.ok(db.state.refreshTokens.filter((t) => t.userId === 2).every((t) => t.revokedAt));
+  assert.equal(
+    (await send("GET", "/api/auth/profile", { token: manager.accessToken }))
+      .status,
+    401,
+  );
+  assert.equal(
+    (
+      await send("POST", "/api/auth/refresh", {
+        body: { refreshToken: manager.refreshToken },
+      })
+    ).status,
+    401,
+  );
+  assert.ok(
+    db.state.refreshTokens
+      .filter((t) => t.userId === 2)
+      .every((t) => t.revokedAt),
+  );
 
   // The old password is gone; the temporary one works but must be changed.
   assert.equal((await login("manager@shop.com", ADMIN_PASSWORD)).status, 401);
@@ -296,7 +417,13 @@ test("a forced reset logs the user out everywhere and sets a temporary password"
 test("a forced reset: not on yourself (409), unknown user (404)", async () => {
   const token = await adminToken();
 
-  assert.equal((await send("POST", "/api/users/1/reset-password", { token })).status, 409);
-  assert.equal((await send("POST", "/api/users/99/reset-password", { token })).status, 404);
+  assert.equal(
+    (await send("POST", "/api/users/1/reset-password", { token })).status,
+    409,
+  );
+  assert.equal(
+    (await send("POST", "/api/users/99/reset-password", { token })).status,
+    404,
+  );
   assert.ok(await bcrypt.compare(ADMIN_PASSWORD, userRow(1).password));
 });

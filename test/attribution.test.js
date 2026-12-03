@@ -21,17 +21,26 @@ const MANAGER = { id: 8, role: "MANAGER" };
 // ---- Fake Prisma: remembers every write -----------------------------------
 let saved;
 
-const record = (table) => async ({ data, where }) => {
-  saved.push({ table, data, where });
-  return { id: 100 + saved.length, ...data };
-};
+const record =
+  (table) =>
+  async ({ data, where }) => {
+    saved.push({ table, data, where });
+    return { id: 100 + saved.length, ...data };
+  };
 
 const fakeModels = {
   product: {
-    findUnique: async ({ where }) => ({ id: where.id, isActive: true, selling_price: 500 }),
+    findUnique: async ({ where }) => ({
+      id: where.id,
+      isActive: true,
+      selling_price: 500,
+    }),
   },
   inventory: {
-    findUnique: async ({ where }) => ({ productId: where.productId, quantity: 50 }),
+    findUnique: async ({ where }) => ({
+      productId: where.productId,
+      quantity: 50,
+    }),
     update: record("inventory"),
     upsert: async ({ where }) => ({ productId: where.productId, quantity: 60 }),
   },
@@ -48,17 +57,25 @@ const fakeModels = {
   // The services' own "does this user exist" check; the auth middleware's
   // lookup is answered by the session helper (see tokenFor below).
   users: withSessionUsers({
-    findUnique: async ({ where }) => ([1, 7, 8].includes(where.id) ? { id: where.id } : null),
+    findUnique: async ({ where }) =>
+      [1, 7, 8].includes(where.id) ? { id: where.id } : null,
   }),
   purchases: {
     create: record("purchases"),
-    findUnique: async ({ where }) => ({ id: where.id, supplier_id: 1, user_id: MANAGER.id }),
+    findUnique: async ({ where }) => ({
+      id: where.id,
+      supplier_id: 1,
+      user_id: MANAGER.id,
+    }),
     update: record("purchases.update"),
   },
   purchase_items: { create: record("purchase_items") },
 };
 
-const fakePrisma = { ...fakeModels, $transaction: async (fn) => fn(fakeModels) };
+const fakePrisma = {
+  ...fakeModels,
+  $transaction: async (fn) => fn(fakeModels),
+};
 
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
 require.cache[prismaPath] = {
@@ -108,7 +125,8 @@ const send = async (method, url, user, body) => {
   return { status: res.status, body: await res.json() };
 };
 
-const writesTo = (table) => saved.filter((w) => w.table === table).map((w) => w.data);
+const writesTo = (table) =>
+  saved.filter((w) => w.table === table).map((w) => w.data);
 
 // ---- Sales ------------------------------------------------------------------------
 test("a STAFF user posting another user's id still records their own id (sale)", async () => {
@@ -169,7 +187,10 @@ test("a purchase no longer needs a userId in the body", async () => {
 });
 
 test("PUT /api/purchase/:id cannot re-assign who made the purchase", async () => {
-  const res = await as(ADMIN).put("/api/purchase/5", { supplierId: 3, userId: STAFF.id });
+  const res = await as(ADMIN).put("/api/purchase/5", {
+    supplierId: 3,
+    userId: STAFF.id,
+  });
 
   assert.equal(res.status, 200);
   const [update] = writesTo("purchases.update");
@@ -227,19 +248,22 @@ test("services refuse to record anything without a user id (401)", async () => {
 
   await assert.rejects(
     inventoryService.stockIn({ productId: 3, quantity: 1 }),
-    unauthorized
+    unauthorized,
   );
   await assert.rejects(
     inventoryService.stockOut({ productId: 3, quantity: 1 }),
-    unauthorized
+    unauthorized,
   );
   await assert.rejects(
-    purchaseService.createPurchase({ supplierId: 2, items: [{ productId: 3, quantity: 1, unitCost: 1 }] }),
-    unauthorized
+    purchaseService.createPurchase({
+      supplierId: 2,
+      items: [{ productId: 3, quantity: 1, unitCost: 1 }],
+    }),
+    unauthorized,
   );
   await assert.rejects(
     saleService.createSale({ items: [{ productId: 3, quantity: 1 }] }),
-    unauthorized
+    unauthorized,
   );
   assert.equal(saved.length, 0);
 });

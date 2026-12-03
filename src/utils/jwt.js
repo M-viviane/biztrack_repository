@@ -21,17 +21,21 @@ const signAccessToken = (user) =>
   jwt.sign(
     { sub: String(user.id), tokenVersion: user.tokenVersion },
     process.env.JWT_SECRET,
-    { expiresIn: ACCESS_TOKEN_TTL_SECONDS, algorithm: ALGORITHM }
+    { expiresIn: ACCESS_TOKEN_TTL_SECONDS, algorithm: ALGORITHM },
   );
 
 // Returns { userId, tokenVersion } or throws a 401.
 const verifyAccessToken = (token) => {
   let payload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: [ALGORITHM] });
+    payload = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: [ALGORITHM],
+    });
   } catch (error) {
     if (error.name === "TokenExpiredError") {
-      throw new UnauthorizedError("Token has expired. Please refresh or log in again.");
+      throw new UnauthorizedError(
+        "Token has expired. Please refresh or log in again.",
+      );
     }
     throw new UnauthorizedError("Invalid token.");
   }

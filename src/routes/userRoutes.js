@@ -17,22 +17,52 @@ const adminOnly = [authMiddleware, roleMiddleware("ADMIN")];
 router.get("/", ...adminOnly, userController.getAllUsers);
 
 // CREATE USER: body { name, email, role }; returns a temporary password.
-router.post("/", ...adminOnly, validate(userRequests.create), userController.createUser);
+router.post(
+  "/",
+  ...adminOnly,
+  validate(userRequests.create),
+  userController.createUser,
+);
 
 // GET USER BY ID
-router.get("/:id", ...adminOnly, validate(userRequests.byId), userController.getUserById);
+router.get(
+  "/:id",
+  ...adminOnly,
+  validate(userRequests.byId),
+  userController.getUserById,
+);
 
 // CHANGE ROLE: body { role }. Applies on the user's next request.
-router.patch("/:id/role", ...adminOnly, validate(userRequests.changeRole), userController.changeRole);
+router.patch(
+  "/:id/role",
+  ...adminOnly,
+  validate(userRequests.changeRole),
+  userController.changeRole,
+);
 
 // DEACTIVATE USER: the person can no longer use the system, effective
 // immediately (their tokens stop working on the next request).
-router.patch("/:id/deactivate", ...adminOnly, validate(userRequests.byId), userController.deactivateUser);
+router.patch(
+  "/:id/deactivate",
+  ...adminOnly,
+  validate(userRequests.byId),
+  userController.deactivateUser,
+);
 
 // ACTIVATE USER: lets them log in again.
-router.patch("/:id/activate", ...adminOnly, validate(userRequests.byId), userController.activateUser);
+router.patch(
+  "/:id/activate",
+  ...adminOnly,
+  validate(userRequests.byId),
+  userController.activateUser,
+);
 
 // FORCE PASSWORD RESET: new temporary password, logged out everywhere.
-router.post("/:id/reset-password", ...adminOnly, validate(userRequests.byId), userController.resetPassword);
+router.post(
+  "/:id/reset-password",
+  ...adminOnly,
+  validate(userRequests.byId),
+  userController.resetPassword,
+);
 
 module.exports = router;

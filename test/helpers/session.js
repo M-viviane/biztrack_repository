@@ -19,7 +19,10 @@ const sessionUsers = new Map();
 
 // Registers the user (active, version 0 unless told otherwise) and returns
 // a valid access token for them.
-const tokenFor = (role, { id = ROLE_IDS[role] ?? 99, tokenVersion = 0, isActive = true } = {}) => {
+const tokenFor = (
+  role,
+  { id = ROLE_IDS[role] ?? 99, tokenVersion = 0, isActive = true } = {},
+) => {
   sessionUsers.set(id, {
     id,
     email: `user${id}@test.local`,

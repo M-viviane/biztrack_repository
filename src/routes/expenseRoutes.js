@@ -15,14 +15,14 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(expenseRequests.create),
-  expenseController.createExpense
+  expenseController.createExpense,
 );
 
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
-  expenseController.getExpenses
+  expenseController.getExpenses,
 );
 
 router.get(
@@ -30,7 +30,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(expenseRequests.byId),
-  expenseController.getExpenseById
+  expenseController.getExpenseById,
 );
 
 router.put(
@@ -38,7 +38,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(expenseRequests.update),
-  expenseController.updateExpense
+  expenseController.updateExpense,
 );
 
 router.delete(
@@ -46,7 +46,7 @@ router.delete(
   authMiddleware,
   roleMiddleware("ADMIN"),
   validate(expenseRequests.byId),
-  expenseController.deleteExpense
+  expenseController.deleteExpense,
 );
 
 module.exports = router;

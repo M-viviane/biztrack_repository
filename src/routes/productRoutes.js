@@ -16,7 +16,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  productController.getProducts
+  productController.getProducts,
 );
 
 // GET PRODUCT BY ID
@@ -26,7 +26,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(productRequests.byId),
-  productController.getProductById
+  productController.getProductById,
 );
 
 // CREATE PRODUCT
@@ -36,7 +36,7 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(productRequests.create),
-  productController.createProduct
+  productController.createProduct,
 );
 
 // UPDATE PRODUCT
@@ -46,7 +46,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(productRequests.update),
-  productController.updateProduct
+  productController.updateProduct,
 );
 
 // DELETE PRODUCT
@@ -56,7 +56,7 @@ router.delete(
   authMiddleware,
   roleMiddleware("ADMIN"),
   validate(productRequests.byId),
-  productController.deleteProduct
+  productController.deleteProduct,
 );
 
 // RESTORE A RETIRED PRODUCT
@@ -66,7 +66,7 @@ router.patch(
   authMiddleware,
   roleMiddleware("ADMIN"),
   validate(productRequests.byId),
-  productController.restoreProduct
+  productController.restoreProduct,
 );
 
 module.exports = router;

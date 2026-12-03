@@ -1,8 +1,5 @@
 const prisma = require("../config/prisma");
-const {
-  ConflictError,
-  NotFoundError,
-} = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 
 // =========================
@@ -34,13 +31,13 @@ const createSale = async ({ userId, items }) => {
 
       if (!product.isActive) {
         throw new ConflictError(
-          `Product ${productId} is inactive and cannot be sold`
+          `Product ${productId} is inactive and cannot be sold`,
         );
       }
 
       if (product.selling_price === null) {
         throw new ConflictError(
-          `Selling price is not set for product ${productId}`
+          `Selling price is not set for product ${productId}`,
         );
       }
 
@@ -51,14 +48,12 @@ const createSale = async ({ userId, items }) => {
       });
 
       if (!inventory) {
-        throw new ConflictError(
-          `Inventory not found for product ${productId}`
-        );
+        throw new ConflictError(`Inventory not found for product ${productId}`);
       }
 
       if (inventory.quantity < quantity) {
         throw new ConflictError(
-          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`
+          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`,
         );
       }
 

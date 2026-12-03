@@ -6,16 +6,14 @@ const { NotFoundError } = require("../utils/AppError");
 
 const productNotFound = () => new NotFoundError("Product not found");
 
-
 // POST - Create product
 const createProduct = async (req, res) => {
   const product = await productService.createProduct(req.body);
 
   res.status(201).json({
-     data: product 
-    });
+    data: product,
+  });
 };
-
 
 // GET - Get all products
 const getProducts = async (req, res) => {
@@ -23,7 +21,6 @@ const getProducts = async (req, res) => {
 
   res.status(200).json({ data: products });
 };
-
 
 // GET - Get one product
 const getProductById = async (req, res) => {
@@ -42,7 +39,6 @@ const getProductById = async (req, res) => {
   res.status(200).json({ data: product });
 };
 
-
 // PUT - Update product
 const updateProduct = async (req, res) => {
   const id = req.params.id;
@@ -55,7 +51,6 @@ const updateProduct = async (req, res) => {
 
   res.status(200).json({ data: product });
 };
-
 
 // DELETE - Retire product (soft delete)
 const deleteProduct = async (req, res) => {
@@ -70,7 +65,6 @@ const deleteProduct = async (req, res) => {
   res.status(200).json({ data: product });
 };
 
-
 // PATCH - Restore a retired product
 const restoreProduct = async (req, res) => {
   const id = req.params.id;
@@ -83,7 +77,6 @@ const restoreProduct = async (req, res) => {
 
   res.status(200).json({ data: product });
 };
-
 
 module.exports = {
   createProduct,

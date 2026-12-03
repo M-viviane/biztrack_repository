@@ -21,7 +21,13 @@ const findExpenseOrFail = async (id) => {
 // =========================
 // CREATE EXPENSE
 // =========================
-const createExpense = async ({ title, category, description, amount, expenseDate }) => {
+const createExpense = async ({
+  title,
+  category,
+  description,
+  amount,
+  expenseDate,
+}) => {
   return await prisma.expense.create({
     data: {
       title,

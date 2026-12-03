@@ -1,4 +1,3 @@
-
 const prisma = require("../config/prisma");
 const {
   ConflictError,
@@ -36,7 +35,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
 
       if (!product.isActive) {
         throw new ConflictError(
-          `Product ${productId} is inactive and cannot be purchased`
+          `Product ${productId} is inactive and cannot be purchased`,
         );
       }
 
@@ -297,4 +296,3 @@ module.exports = {
   updatePurchase,
   deletePurchase,
 };
-

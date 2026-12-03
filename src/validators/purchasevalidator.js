@@ -13,7 +13,7 @@ const createPurchaseSchema = z.object({
         unitCost: z.coerce
           .number({ message: "unitCost must be a number" })
           .min(0, "unitCost cannot be negative"),
-      })
+      }),
     )
     .min(1, "Purchase must contain at least one item"),
 });

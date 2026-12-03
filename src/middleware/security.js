@@ -53,10 +53,14 @@ const loginRateLimit = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => {
     const email =
-      typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      typeof req.body?.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : "";
     return `${ipKeyGenerator(req.ip)}|${email}`;
   },
-  handler: tooManyRequests("Too many login attempts. Please wait a minute and try again."),
+  handler: tooManyRequests(
+    "Too many login attempts. Please wait a minute and try again.",
+  ),
 });
 
 module.exports = {

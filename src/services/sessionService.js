@@ -11,12 +11,14 @@ const { ACCESS_TOKEN_TTL_SECONDS, signAccessToken } = require("../utils/jwt");
 // the token up directly by its hash.
 const newRefreshToken = () => crypto.randomBytes(32).toString("base64url");
 
-const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+const hashToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex");
 
 const refreshExpiry = () =>
   new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 
-const sessionExpired = () => new UnauthorizedError("Your session has expired. Please log in again.");
+const sessionExpired = () =>
+  new UnauthorizedError("Your session has expired. Please log in again.");
 
 // Saves a new refresh token for the user and returns it with a new
 // access token. familyId groups every token issued from one login.
@@ -62,7 +64,9 @@ const startSession = (user) => issueTokens(prisma, user);
 const refreshSession = async (refreshToken) => {
   const stored = await prisma.refreshToken.findUnique({
     where: { tokenHash: hashToken(refreshToken) },
-    include: { user: { select: { id: true, isActive: true, tokenVersion: true } } },
+    include: {
+      user: { select: { id: true, isActive: true, tokenVersion: true } },
+    },
   });
 
   if (!stored) {
@@ -71,7 +75,9 @@ const refreshSession = async (refreshToken) => {
 
   if (stored.revokedAt) {
     await revokeFamily(stored.familyId);
-    throw new UnauthorizedError("This refresh token was already used. Please log in again.");
+    throw new UnauthorizedError(
+      "This refresh token was already used. Please log in again.",
+    );
   }
 
   if (stored.expiresAt <= new Date()) {
@@ -97,7 +103,9 @@ const refreshSession = async (refreshToken) => {
 
   if (!tokens) {
     await revokeFamily(stored.familyId);
-    throw new UnauthorizedError("This refresh token was already used. Please log in again.");
+    throw new UnauthorizedError(
+      "This refresh token was already used. Please log in again.",
+    );
   }
 
   return tokens;

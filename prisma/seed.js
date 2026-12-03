@@ -45,7 +45,11 @@ const seedRoles = async (prisma, log = console.info) => {
 };
 
 const adminEnvSchema = z.object({
-  SEED_ADMIN_EMAIL: z.string().trim().toLowerCase().email("SEED_ADMIN_EMAIL is not a valid email"),
+  SEED_ADMIN_EMAIL: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("SEED_ADMIN_EMAIL is not a valid email"),
   SEED_ADMIN_PASSWORD: z
     .string()
     .min(12, "SEED_ADMIN_PASSWORD must be at least 12 characters")
@@ -55,7 +59,11 @@ const adminEnvSchema = z.object({
 
 // Returns what it did: "skipped-no-env" | "skipped-admin-exists" |
 // "skipped-email-taken" | "created".
-const seedFirstAdmin = async (prisma, env = process.env, log = console.info) => {
+const seedFirstAdmin = async (
+  prisma,
+  env = process.env,
+  log = console.info,
+) => {
   if (!env.SEED_ADMIN_EMAIL && !env.SEED_ADMIN_PASSWORD) {
     log("First admin: SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD not set, skipped");
     return "skipped-no-env";
@@ -68,11 +76,17 @@ const seedFirstAdmin = async (prisma, env = process.env, log = console.info) => 
       .join("\n");
     throw new Error(`Invalid first-admin settings:\n${problems}`);
   }
-  const { SEED_ADMIN_EMAIL: email, SEED_ADMIN_PASSWORD: password, SEED_ADMIN_NAME: name } = parsed.data;
+  const {
+    SEED_ADMIN_EMAIL: email,
+    SEED_ADMIN_PASSWORD: password,
+    SEED_ADMIN_NAME: name,
+  } = parsed.data;
 
   const adminRole = await prisma.roles.findFirst({ where: { name: "ADMIN" } });
 
-  const existingAdmin = await prisma.users.findFirst({ where: { role_id: adminRole.id } });
+  const existingAdmin = await prisma.users.findFirst({
+    where: { role_id: adminRole.id },
+  });
   if (existingAdmin) {
     log("First admin: an ADMIN already exists, skipped");
     return "skipped-admin-exists";

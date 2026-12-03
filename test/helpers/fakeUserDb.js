@@ -13,16 +13,22 @@ const matches = (row, where = {}) =>
 
 const applyData = (row, data) => {
   for (const [key, value] of Object.entries(data)) {
-    row[key] = value && typeof value === "object" && "increment" in value
-      ? row[key] + value.increment
-      : value;
+    row[key] =
+      value && typeof value === "object" && "increment" in value
+        ? row[key] + value.increment
+        : value;
   }
 };
 
-const prismaError = (code, message, meta) => Object.assign(new Error(message), { code, meta });
+const prismaError = (code, message, meta) =>
+  Object.assign(new Error(message), { code, meta });
 
 const createFakeUserDb = () => {
-  const state = { users: [], refreshTokens: [], roles: ROLES.map((r) => ({ ...r })) };
+  const state = {
+    users: [],
+    refreshTokens: [],
+    roles: ROLES.map((r) => ({ ...r })),
+  };
 
   const roleOf = (row) => state.roles.find((r) => r.id === row.role_id) ?? null;
 
@@ -33,9 +39,12 @@ const createFakeUserDb = () => {
     const out = {};
     for (const [key, wanted] of Object.entries(select)) {
       if (!wanted) continue;
-      out[key] = key === "roles" && full.roles && wanted.select
-        ? Object.fromEntries(Object.keys(wanted.select).map((k) => [k, full.roles[k]]))
-        : full[key];
+      out[key] =
+        key === "roles" && full.roles && wanted.select
+          ? Object.fromEntries(
+              Object.keys(wanted.select).map((k) => [k, full.roles[k]]),
+            )
+          : full[key];
     }
     return out;
   };
@@ -46,10 +55,13 @@ const createFakeUserDb = () => {
         const row = state.users.find((u) => matches(u, where));
         return row ? shapeUser(row, { select, include }) : null;
       },
-      findMany: async ({ select } = {}) => state.users.map((u) => shapeUser(u, { select })),
+      findMany: async ({ select } = {}) =>
+        state.users.map((u) => shapeUser(u, { select })),
       create: async ({ data, select, include }) => {
         if (state.users.some((u) => u.email === data.email)) {
-          throw prismaError("P2002", "Unique constraint failed", { target: ["email"] });
+          throw prismaError("P2002", "Unique constraint failed", {
+            target: ["email"],
+          });
         }
         const row = {
           id: state.users.length + 1,
@@ -69,18 +81,26 @@ const createFakeUserDb = () => {
       },
     },
     roles: {
-      findFirst: async ({ where }) => state.roles.find((r) => matches(r, where)) ?? null,
+      findFirst: async ({ where }) =>
+        state.roles.find((r) => matches(r, where)) ?? null,
     },
     refreshToken: {
       create: async ({ data }) => {
-        const row = { id: state.refreshTokens.length + 1, revokedAt: null, ...data };
+        const row = {
+          id: state.refreshTokens.length + 1,
+          revokedAt: null,
+          ...data,
+        };
         state.refreshTokens.push(row);
         return row;
       },
       findUnique: async ({ where, include, select }) => {
         const row = state.refreshTokens.find((t) => matches(t, where));
         if (!row) return null;
-        if (select) return Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]));
+        if (select)
+          return Object.fromEntries(
+            Object.keys(select).map((k) => [k, row[k]]),
+          );
         if (include?.user) {
           const user = state.users.find((u) => u.id === row.userId);
           return { ...row, user: shapeUser(user, include.user) };

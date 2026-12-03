@@ -16,7 +16,7 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(inventoryRequests.stockMovement),
-  inventoryController.stockIn
+  inventoryController.stockIn,
 );
 
 // Stock OUT
@@ -25,7 +25,7 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(inventoryRequests.stockMovement),
-  inventoryController.stockOut
+  inventoryController.stockOut,
 );
 
 // Current inventory
@@ -33,7 +33,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  inventoryController.getInventory
+  inventoryController.getInventory,
 );
 
 // Inventory by product
@@ -42,7 +42,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(inventoryRequests.byProduct),
-  inventoryController.getInventoryByProduct
+  inventoryController.getInventoryByProduct,
 );
 
 // All stock movements
@@ -50,7 +50,7 @@ router.get(
   "/movements",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  inventoryController.getMovements
+  inventoryController.getMovements,
 );
 
 // Stock movements of one product
@@ -59,7 +59,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(inventoryRequests.byProduct),
-  inventoryController.getMovementsByProduct
+  inventoryController.getMovementsByProduct,
 );
 
 module.exports = router;

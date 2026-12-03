@@ -23,7 +23,7 @@ router.post(
   "/login",
   loginRateLimit,
   validate(authRequests.login),
-  authController.login
+  authController.login,
 );
 
 // Refresh and logout need no access token (it may already have expired):
@@ -37,9 +37,8 @@ router.post(
   "/change-password",
   authMiddleware.allowingPasswordChange,
   validate(authRequests.changePassword),
-  authController.changePassword
+  authController.changePassword,
 );
-
 
 // ===============================
 // PROTECTED ROUTES
@@ -47,14 +46,9 @@ router.post(
 
 // Test authentication
 // (Allowed with a temporary password, so the app can see mustChangePassword.)
-router.get(
-  "/profile",
-  authMiddleware.allowingPasswordChange,
-  (req, res) => {
-    res.status(200).json({ data: req.user });
-  }
-);
-
+router.get("/profile", authMiddleware.allowingPasswordChange, (req, res) => {
+  res.status(200).json({ data: req.user });
+});
 
 // ===============================
 // ADMIN ROUTE
@@ -68,11 +62,10 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Admin. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 // ===============================
 // MANAGER ROUTE
@@ -86,11 +79,10 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Manager. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 // ===============================
 // STAFF ROUTE
@@ -104,10 +96,9 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Staff. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 module.exports = router;

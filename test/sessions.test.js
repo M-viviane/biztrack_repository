@@ -25,7 +25,11 @@ process.env.LOGIN_RATE_LIMIT_MAX = "1000"; // these tests log in many times
 let users;
 let refreshTokens;
 
-const ROLES = { 1: { id: 1, name: "ADMIN" }, 2: { id: 2, name: "MANAGER" }, 3: { id: 3, name: "STAFF" } };
+const ROLES = {
+  1: { id: 1, name: "ADMIN" },
+  2: { id: 2, name: "MANAGER" },
+  3: { id: 3, name: "STAFF" },
+};
 
 const matches = (row, where = {}) =>
   Object.entries(where).every(([key, value]) => row[key] === value);
@@ -33,9 +37,10 @@ const matches = (row, where = {}) =>
 // Applies Prisma-style data, including { increment: n }.
 const applyData = (row, data) => {
   for (const [key, value] of Object.entries(data)) {
-    row[key] = value && typeof value === "object" && "increment" in value
-      ? row[key] + value.increment
-      : value;
+    row[key] =
+      value && typeof value === "object" && "increment" in value
+        ? row[key] + value.increment
+        : value;
   }
 };
 
@@ -44,11 +49,13 @@ const shapeUser = (row, { select, include } = {}) => {
   const withRole = { ...row, roles: ROLES[row.role_id] ?? null };
   if (!select) return include?.roles ? withRole : { ...row };
   const out = {};
-  for (const key of Object.keys(select)) if (select[key]) out[key] = withRole[key];
+  for (const key of Object.keys(select))
+    if (select[key]) out[key] = withRole[key];
   return out;
 };
 
-const notFound = () => Object.assign(new Error("Record not found"), { code: "P2025" });
+const notFound = () =>
+  Object.assign(new Error("Record not found"), { code: "P2025" });
 
 const fakeModels = {
   users: {
@@ -57,7 +64,13 @@ const fakeModels = {
       return row ? shapeUser(row, { select, include }) : null;
     },
     create: async ({ data, include, select }) => {
-      const row = { id: users.length + 1, isActive: true, tokenVersion: 0, mustChangePassword: false, ...data };
+      const row = {
+        id: users.length + 1,
+        isActive: true,
+        tokenVersion: 0,
+        mustChangePassword: false,
+        ...data,
+      };
       users.push(row);
       return shapeUser(row, { select, include });
     },
@@ -69,20 +82,33 @@ const fakeModels = {
     },
   },
   roles: {
-    findFirst: async ({ where }) => Object.values(ROLES).find((r) => r.name === where.name) ?? null,
+    findFirst: async ({ where }) =>
+      Object.values(ROLES).find((r) => r.name === where.name) ?? null,
   },
   refreshToken: {
     create: async ({ data }) => {
-      const row = { id: refreshTokens.length + 1, revokedAt: null, createdAt: new Date(), ...data };
+      const row = {
+        id: refreshTokens.length + 1,
+        revokedAt: null,
+        createdAt: new Date(),
+        ...data,
+      };
       refreshTokens.push(row);
       return row;
     },
     findUnique: async ({ where, include, select }) => {
       const row = refreshTokens.find((t) => matches(t, where));
       if (!row) return null;
-      if (select) return Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]));
+      if (select)
+        return Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]));
       if (include?.user) {
-        return { ...row, user: shapeUser(users.find((u) => u.id === row.userId), include.user) };
+        return {
+          ...row,
+          user: shapeUser(
+            users.find((u) => u.id === row.userId),
+            include.user,
+          ),
+        };
       }
       return { ...row };
     },
@@ -94,10 +120,18 @@ const fakeModels = {
   },
 };
 
-const fakePrisma = { ...fakeModels, $transaction: async (fn) => fn(fakeModels) };
+const fakePrisma = {
+  ...fakeModels,
+  $transaction: async (fn) => fn(fakeModels),
+};
 
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
-require.cache[prismaPath] = { id: prismaPath, filename: prismaPath, loaded: true, exports: fakePrisma };
+require.cache[prismaPath] = {
+  id: prismaPath,
+  filename: prismaPath,
+  loaded: true,
+  exports: fakePrisma,
+};
 
 const app = require("../src/app");
 const { BCRYPT_COST } = require("../src/services/authService");
@@ -120,8 +154,24 @@ let passwordHash; // computed once: bcrypt at cost 12 is slow on purpose
 beforeEach(async () => {
   passwordHash ??= await bcrypt.hash(PASSWORD, BCRYPT_COST);
   users = [
-    { id: 1, name: "Admin", email: "admin@shop.com", password: passwordHash, role_id: 1, isActive: true, tokenVersion: 0 },
-    { id: 2, name: "Leaving Staff", email: "staff@shop.com", password: passwordHash, role_id: 3, isActive: true, tokenVersion: 0 },
+    {
+      id: 1,
+      name: "Admin",
+      email: "admin@shop.com",
+      password: passwordHash,
+      role_id: 1,
+      isActive: true,
+      tokenVersion: 0,
+    },
+    {
+      id: 2,
+      name: "Leaving Staff",
+      email: "staff@shop.com",
+      password: passwordHash,
+      role_id: 3,
+      isActive: true,
+      tokenVersion: 0,
+    },
   ];
   refreshTokens = [];
 });
@@ -140,21 +190,30 @@ const send = async (method, url, { token, body } = {}) => {
 };
 
 const login = async (email, password = PASSWORD) => {
-  const res = await send("POST", "/api/auth/login", { body: { email, password } });
+  const res = await send("POST", "/api/auth/login", {
+    body: { email, password },
+  });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   return res.body.data;
 };
 
-const refresh = (refreshToken) => send("POST", "/api/auth/refresh", { body: { refreshToken } });
+const refresh = (refreshToken) =>
+  send("POST", "/api/auth/refresh", { body: { refreshToken } });
 const profile = (token) => send("GET", "/api/auth/profile", { token });
-const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
+const sha256 = (value) =>
+  crypto.createHash("sha256").update(value).digest("hex");
 
 // ---- Access token -------------------------------------------------------------
 test("login returns a 15-minute access token carrying only sub and tokenVersion", async () => {
   const data = await login("staff@shop.com");
 
   const payload = jwt.verify(data.accessToken, TEST_SECRET);
-  assert.deepEqual(Object.keys(payload).sort(), ["exp", "iat", "sub", "tokenVersion"]);
+  assert.deepEqual(Object.keys(payload).sort(), [
+    "exp",
+    "iat",
+    "sub",
+    "tokenVersion",
+  ]);
   assert.equal(payload.sub, "2");
   assert.equal(payload.tokenVersion, 0);
   assert.equal(payload.exp - payload.iat, 15 * 60);
@@ -178,9 +237,16 @@ test("the role comes from the database, not from the token", async () => {
 test("old-style, expired, unsigned and wrongly signed tokens are refused", async () => {
   const tokens = {
     oldStyle: jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET), // before this change
-    expired: jwt.sign({ sub: "1", tokenVersion: 0 }, TEST_SECRET, { expiresIn: -10 }),
-    unsigned: jwt.sign({ sub: "1", tokenVersion: 0 }, null, { algorithm: "none" }),
-    wrongSecret: jwt.sign({ sub: "1", tokenVersion: 0 }, "someone-elses-secret"),
+    expired: jwt.sign({ sub: "1", tokenVersion: 0 }, TEST_SECRET, {
+      expiresIn: -10,
+    }),
+    unsigned: jwt.sign({ sub: "1", tokenVersion: 0 }, null, {
+      algorithm: "none",
+    }),
+    wrongSecret: jwt.sign(
+      { sub: "1", tokenVersion: 0 },
+      "someone-elses-secret",
+    ),
   };
 
   for (const [name, token] of Object.entries(tokens)) {
@@ -197,7 +263,10 @@ test("the refresh token is stored only as a SHA-256 hash", async () => {
   assert.match(refreshToken, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(refreshTokens.length, 1);
   assert.equal(refreshTokens[0].tokenHash, sha256(refreshToken));
-  assert.ok(!JSON.stringify(refreshTokens).includes(refreshToken), "raw token must not be stored");
+  assert.ok(
+    !JSON.stringify(refreshTokens).includes(refreshToken),
+    "raw token must not be stored",
+  );
   assert.ok(refreshTokens[0].expiresAt > new Date());
 });
 
@@ -242,7 +311,10 @@ test("reuse revokes only that login, not the user's other devices", async () => 
 test("two refreshes with the same token at once: only one succeeds", async () => {
   const { refreshToken } = await login("staff@shop.com");
 
-  const results = await Promise.all([refresh(refreshToken), refresh(refreshToken)]);
+  const results = await Promise.all([
+    refresh(refreshToken),
+    refresh(refreshToken),
+  ]);
   const statuses = results.map((r) => r.status).sort();
   assert.deepEqual(statuses, [200, 401]);
 });
@@ -264,7 +336,10 @@ test("a refresh racing another one cannot both succeed (conditional revoke)", as
   } finally {
     fakeModels.refreshToken.findUnique = realFind;
   }
-  assert.ok(refreshTokens.every((t) => t.revokedAt), "the whole login is revoked");
+  assert.ok(
+    refreshTokens.every((t) => t.revokedAt),
+    "the whole login is revoked",
+  );
 });
 
 test("an unknown or expired refresh token is refused", async () => {
@@ -293,11 +368,15 @@ test("refresh and logout bodies are checked by Zod (400)", async () => {
 test("POST /auth/logout revokes the refresh token; logging out twice is fine", async () => {
   const { refreshToken } = await login("staff@shop.com");
 
-  const res = await send("POST", "/api/auth/logout", { body: { refreshToken } });
+  const res = await send("POST", "/api/auth/logout", {
+    body: { refreshToken },
+  });
   assert.equal(res.status, 204);
   assert.equal((await refresh(refreshToken)).status, 401);
 
-  const again = await send("POST", "/api/auth/logout", { body: { refreshToken } });
+  const again = await send("POST", "/api/auth/logout", {
+    body: { refreshToken },
+  });
   assert.equal(again.status, 204);
 });
 
@@ -307,12 +386,16 @@ test("deactivating a user cuts off their access immediately", async () => {
   const admin = await login("admin@shop.com");
   assert.equal((await profile(staff.accessToken)).status, 200);
 
-  const res = await send("PATCH", "/api/users/2/deactivate", { token: admin.accessToken });
+  const res = await send("PATCH", "/api/users/2/deactivate", {
+    token: admin.accessToken,
+  });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.isActive, false);
   assert.equal(res.body.data.tokenVersion, undefined);
   // Every refresh token they had is revoked in the database right away.
-  assert.ok(refreshTokens.filter((t) => t.userId === 2).every((t) => t.revokedAt));
+  assert.ok(
+    refreshTokens.filter((t) => t.userId === 2).every((t) => t.revokedAt),
+  );
 
   // Their still-unexpired access token stops working on the next request,
   const blocked = await profile(staff.accessToken);
@@ -353,7 +436,9 @@ test("a re-activated user can log in again, but old tokens stay dead", async () 
   const admin = await login("admin@shop.com");
   await send("PATCH", "/api/users/2/deactivate", { token: admin.accessToken });
 
-  const res = await send("PATCH", "/api/users/2/activate", { token: admin.accessToken });
+  const res = await send("PATCH", "/api/users/2/activate", {
+    token: admin.accessToken,
+  });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.isActive, true);
 
@@ -366,13 +451,19 @@ test("only an ADMIN can deactivate, not themselves, and only existing users", as
   const staff = await login("staff@shop.com");
   const admin = await login("admin@shop.com");
 
-  const asStaff = await send("PATCH", "/api/users/1/deactivate", { token: staff.accessToken });
+  const asStaff = await send("PATCH", "/api/users/1/deactivate", {
+    token: staff.accessToken,
+  });
   assert.equal(asStaff.status, 403);
 
-  const self = await send("PATCH", "/api/users/1/deactivate", { token: admin.accessToken });
+  const self = await send("PATCH", "/api/users/1/deactivate", {
+    token: admin.accessToken,
+  });
   assert.equal(self.status, 409);
 
-  const unknown = await send("PATCH", "/api/users/999/deactivate", { token: admin.accessToken });
+  const unknown = await send("PATCH", "/api/users/999/deactivate", {
+    token: admin.accessToken,
+  });
   assert.equal(unknown.status, 404);
 
   assert.ok(users.every((u) => u.isActive));
@@ -386,7 +477,11 @@ const createAsAdmin = async (body) => {
 };
 
 test("new passwords are hashed with bcrypt cost 12", async () => {
-  const res = await createAsAdmin({ name: "New", email: "new@shop.com", role: "STAFF" });
+  const res = await createAsAdmin({
+    name: "New",
+    email: "new@shop.com",
+    role: "STAFF",
+  });
   assert.equal(res.status, 201);
   assert.equal(bcrypt.getRounds(users[2].password), 12);
   assert.equal(res.body.data.user.password, undefined);
@@ -401,7 +496,11 @@ test("an old cost-10 hash is upgraded to cost 12 at the next login", async () =>
 });
 
 test("emails are trimmed and lower-cased when created and at login", async () => {
-  const res = await createAsAdmin({ name: "Ana", email: "  Ana@Shop.COM ", role: "STAFF" });
+  const res = await createAsAdmin({
+    name: "Ana",
+    email: "  Ana@Shop.COM ",
+    role: "STAFF",
+  });
   assert.equal(res.status, 201);
   assert.equal(users[2].email, "ana@shop.com");
 

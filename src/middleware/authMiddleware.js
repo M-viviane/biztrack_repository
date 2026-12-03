@@ -21,7 +21,8 @@ const SESSION_USER_SELECT = {
 // A user whose password was set by an admin (mustChangePassword) is refused
 // with 403 PASSWORD_CHANGE_REQUIRED everywhere except the few routes that
 // use authMiddleware.allowingPasswordChange (change password, profile).
-const authenticate = ({ allowPendingPasswordChange = false } = {}) =>
+const authenticate =
+  ({ allowPendingPasswordChange = false } = {}) =>
   async (req, res, next) => {
     const authHeader = req.headers.authorization;
 
@@ -30,10 +31,14 @@ const authenticate = ({ allowPendingPasswordChange = false } = {}) =>
     }
 
     if (!authHeader.startsWith("Bearer ")) {
-      throw new UnauthorizedError("Invalid authorization format. Use Bearer token.");
+      throw new UnauthorizedError(
+        "Invalid authorization format. Use Bearer token.",
+      );
     }
 
-    const { userId, tokenVersion } = verifyAccessToken(authHeader.slice("Bearer ".length));
+    const { userId, tokenVersion } = verifyAccessToken(
+      authHeader.slice("Bearer ".length),
+    );
 
     const user = await prisma.users.findUnique({
       where: { id: userId },
@@ -49,14 +54,16 @@ const authenticate = ({ allowPendingPasswordChange = false } = {}) =>
     }
 
     if (user.tokenVersion !== tokenVersion) {
-      throw new UnauthorizedError("Your session has been revoked. Please log in again.");
+      throw new UnauthorizedError(
+        "Your session has been revoked. Please log in again.",
+      );
     }
 
     if (user.mustChangePassword && !allowPendingPasswordChange) {
       throw new AppError(
         "You must change your password first (POST /api/auth/change-password).",
         403,
-        "PASSWORD_CHANGE_REQUIRED"
+        "PASSWORD_CHANGE_REQUIRED",
       );
     }
 
@@ -75,7 +82,9 @@ const authenticate = ({ allowPendingPasswordChange = false } = {}) =>
 const authMiddleware = authenticate();
 
 // For the routes a user with a temporary password may still call.
-authMiddleware.allowingPasswordChange = authenticate({ allowPendingPasswordChange: true });
+authMiddleware.allowingPasswordChange = authenticate({
+  allowPendingPasswordChange: true,
+});
 
 module.exports = authMiddleware;
 module.exports.SESSION_USER_SELECT = SESSION_USER_SELECT;

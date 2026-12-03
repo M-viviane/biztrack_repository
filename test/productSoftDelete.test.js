@@ -17,13 +17,13 @@ const fakeProductModel = {
   // (e.g. id AND isActive).
   findUnique: async ({ where }) =>
     products.find((p) =>
-      Object.entries(where).every(([key, value]) => p[key] === value)
+      Object.entries(where).every(([key, value]) => p[key] === value),
     ) || null,
   // Like real Prisma: every condition in `where` must match, otherwise
   // it throws error P2025. Records a call only if a row changed.
   update: async ({ where, data }) => {
     const product = products.find((p) =>
-      Object.entries(where).every(([key, value]) => p[key] === value)
+      Object.entries(where).every(([key, value]) => p[key] === value),
     );
     if (!product) {
       const error = new Error("No record was found for an update.");
@@ -38,7 +38,7 @@ const fakeProductModel = {
   // (e.g. id AND isActive) are changed. Records a call only if a row changed.
   updateMany: async ({ where, data }) => {
     const matches = products.filter((p) =>
-      Object.entries(where).every(([key, value]) => p[key] === value)
+      Object.entries(where).every(([key, value]) => p[key] === value),
     );
     if (matches.length > 0) calls.push({ method: "updateMany", where, data });
     matches.forEach((p) => Object.assign(p, data));
@@ -57,7 +57,8 @@ const fakeProductModel = {
 };
 
 const fakeCategoryModel = {
-  findUnique: async ({ where }) => categories.find((c) => c.id === where.id) || null,
+  findUnique: async ({ where }) =>
+    categories.find((c) => c.id === where.id) || null,
 };
 
 // Sales tables: remember what was saved so tests can check it.
@@ -74,7 +75,10 @@ const fakeSaleItemsModel = {
 };
 
 const fakeInventoryModel = {
-  findUnique: async ({ where }) => ({ productId: where.productId, quantity: 10 }),
+  findUnique: async ({ where }) => ({
+    productId: where.productId,
+    quantity: 10,
+  }),
   update: async ({ where }) => {
     calls.push({ method: "inventory.update", where });
     return { productId: where.productId, quantity: 9 };
@@ -136,7 +140,7 @@ const callController = async (handler, req, res) => {
 const productRouter = require("../src/routes/productRoutes");
 const runProductRoute = async (method, routePath, req) => {
   const layer = productRouter.stack.find(
-    (l) => l.route && l.route.path === routePath && l.route.methods[method]
+    (l) => l.route && l.route.path === routePath && l.route.methods[method],
   );
   const handlers = layer.route.stack.slice(2).map((l) => l.handle);
   const res = fakeRes();
@@ -202,7 +206,11 @@ beforeEach(() => {
 // ---- Criterion 1: DELETE sets isActive=false via update -----------------
 test("DELETE retires the product with update, not delete", async () => {
   const res = fakeRes();
-  await callController(productController.deleteProduct, { params: { id: "1" } }, res);
+  await callController(
+    productController.deleteProduct,
+    { params: { id: "1" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.data.isActive, false);
@@ -220,14 +228,20 @@ test("DELETE retires the product with update, not delete", async () => {
 // ---- Criterion 2: 404 for an unknown id ---------------------------------
 test("DELETE returns 404 for an unknown id", async () => {
   const res = fakeRes();
-  await callController(productController.deleteProduct, { params: { id: "999" } }, res);
+  await callController(
+    productController.deleteProduct,
+    { params: { id: "999" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 404);
   assert.equal(calls.length, 0);
 });
 
 test("DELETE returns 400 for an id that is not a number", async () => {
-  const res = await runProductRoute("delete", "/:id", { params: { id: "abc" } });
+  const res = await runProductRoute("delete", "/:id", {
+    params: { id: "abc" },
+  });
 
   assert.equal(res.statusCode, 400);
   assert.equal(res.body.error.code, "VALIDATION_ERROR");
@@ -241,8 +255,11 @@ test("service returns null for an unknown id", async () => {
 // ---- Criterion 3: inactive products are blocked -------------------------
 test("a new sale with an inactive product is rejected", async () => {
   await assert.rejects(
-    saleService.createSale({ userId: 1, items: [{ productId: 2, quantity: 1 }] }),
-    /inactive/
+    saleService.createSale({
+      userId: 1,
+      items: [{ productId: 2, quantity: 1 }],
+    }),
+    /inactive/,
   );
 });
 
@@ -253,16 +270,17 @@ test("a new purchase with an inactive product is rejected", async () => {
       userId: 1,
       items: [{ productId: 2, quantity: 1, unitCost: 100 }],
     }),
-    /inactive/
+    /inactive/,
   );
 });
 
 // ---- Retired products cannot be edited ----------------------------------
 test("PUT on a retired product returns 409 and changes nothing", async () => {
   const res = fakeRes();
-  await callController(productController.updateProduct, 
+  await callController(
+    productController.updateProduct,
     { params: { id: "2" }, body: { name: "New name" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 409);
@@ -272,9 +290,10 @@ test("PUT on a retired product returns 409 and changes nothing", async () => {
 
 test("PUT on an unknown product returns 404", async () => {
   const res = fakeRes();
-  await callController(productController.updateProduct, 
+  await callController(
+    productController.updateProduct,
     { params: { id: "999" }, body: { name: "x" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 404);
@@ -283,9 +302,10 @@ test("PUT on an unknown product returns 404", async () => {
 
 test("PUT on an active product still works", async () => {
   const res = fakeRes();
-  await callController(productController.updateProduct, 
+  await callController(
+    productController.updateProduct,
     { params: { id: "1" }, body: { name: "Better soap" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 200);
@@ -296,20 +316,28 @@ test("PUT on an active product still works", async () => {
 test("stock-in for a retired product is rejected", async () => {
   await assert.rejects(
     inventoryService.stockIn({ productId: 2, quantity: 5, userId: 7 }),
-    /inactive/
+    /inactive/,
   );
   assert.equal(calls.length, 0);
 });
 
 test("stock-out for a retired product is still allowed (write off leftovers)", async () => {
-  const result = await inventoryService.stockOut({ productId: 2, quantity: 1, userId: 7 });
+  const result = await inventoryService.stockOut({
+    productId: 2,
+    quantity: 1,
+    userId: 7,
+  });
   assert.equal(result.movement.type, "OUT");
 });
 
 // ---- Restoring a retired product ----------------------------------------
 test("PATCH restore brings a retired product back with update", async () => {
   const res = fakeRes();
-  await callController(productController.restoreProduct, { params: { id: "2" } }, res);
+  await callController(
+    productController.restoreProduct,
+    { params: { id: "2" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.data.isActive, true);
@@ -324,32 +352,47 @@ test("PATCH restore brings a retired product back with update", async () => {
 
 test("PATCH restore returns 404 for an unknown id", async () => {
   const res = fakeRes();
-  await callController(productController.restoreProduct, { params: { id: "999" } }, res);
+  await callController(
+    productController.restoreProduct,
+    { params: { id: "999" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 404);
   assert.equal(calls.length, 0);
 });
 
 test("PATCH restore returns 400 for an id that is not a number", async () => {
-  const res = await runProductRoute("patch", "/:id/restore", { params: { id: "abc" } });
+  const res = await runProductRoute("patch", "/:id/restore", {
+    params: { id: "abc" },
+  });
 
   assert.equal(res.statusCode, 400);
   assert.equal(calls.length, 0);
 });
 
 test("full cycle: retire -> blocked -> restore -> usable again", async () => {
-  await callController(productController.deleteProduct, { params: { id: "1" } }, fakeRes());
+  await callController(
+    productController.deleteProduct,
+    { params: { id: "1" } },
+    fakeRes(),
+  );
   await assert.rejects(
     inventoryService.stockIn({ productId: 1, quantity: 5, userId: 7 }),
-    /inactive/
+    /inactive/,
   );
 
-  await callController(productController.restoreProduct, { params: { id: "1" } }, fakeRes());
+  await callController(
+    productController.restoreProduct,
+    { params: { id: "1" } },
+    fakeRes(),
+  );
 
   const res = fakeRes();
-  await callController(productController.updateProduct, 
+  await callController(
+    productController.updateProduct,
     { params: { id: "1" }, body: { name: "Back again" } },
-    res
+    res,
   );
   assert.equal(res.statusCode, 200);
   await inventoryService.stockIn({ productId: 1, quantity: 5, userId: 7 });
@@ -357,7 +400,9 @@ test("full cycle: retire -> blocked -> restore -> usable again", async () => {
 
 test("restore route is PATCH /:id/restore and is protected", () => {
   const router = require("../src/routes/productRoutes");
-  const layer = router.stack.find((l) => l.route && l.route.path === "/:id/restore");
+  const layer = router.stack.find(
+    (l) => l.route && l.route.path === "/:id/restore",
+  );
 
   assert.ok(layer, "route /:id/restore exists");
   assert.equal(layer.route.methods.patch, true);
@@ -389,7 +434,7 @@ test("PUT is refused (409) even if a DELETE lands after an earlier read", async 
   try {
     await assert.rejects(
       productService.updateProduct(1, { name: "Too late" }),
-      (error) => error.statusCode === 409
+      (error) => error.statusCode === 409,
     );
   } finally {
     fakeProductModel.findUnique = realFindUnique;
@@ -403,9 +448,10 @@ test("PUT is refused (409) even if a DELETE lands after an earlier read", async 
 // ---- Review fix 2: partial updates keep the other fields ----------------
 test("PUT with only a name keeps price, cost, SKU, category, unit, description", async () => {
   const res = fakeRes();
-  await callController(productController.updateProduct, 
+  await callController(
+    productController.updateProduct,
     { params: { id: "1" }, body: { name: "Renamed soap" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 200);
@@ -446,7 +492,7 @@ test("createProduct stores a price of 0 as 0, not null", async () => {
   assert.equal(product.selling_price, 0);
   assert.deepEqual(
     { cost: calls[0].data.cost_price, sell: calls[0].data.selling_price },
-    { cost: 0, sell: 0 }
+    { cost: 0, sell: 0 },
   );
 });
 
@@ -521,7 +567,7 @@ test("PUT with an empty body changes nothing and returns the product", async () 
 test("PUT with an empty body on a retired product still returns 409", async () => {
   await assert.rejects(
     productService.updateProduct(2, {}),
-    (error) => error.statusCode === 409
+    (error) => error.statusCode === 409,
   );
 });
 
@@ -543,7 +589,7 @@ test("createSale saves the logged-in user, ignoring userId in the body", async (
       user: { id: 7, role: "STAFF" },
       body: { userId: 1, items: [{ productId: 1, quantity: 1 }] },
     },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 201);
@@ -554,7 +600,7 @@ test("createSale saves the logged-in user, ignoring userId in the body", async (
 test("createSale without a user id is rejected and saves nothing", async () => {
   await assert.rejects(
     saleService.createSale({ items: [{ productId: 1, quantity: 1 }] }),
-    /logged-in user is required/
+    /logged-in user is required/,
   );
   assert.equal(savedSales.length, 0);
 });
@@ -592,9 +638,10 @@ test("PUT through the route drops unknown fields such as isActive", async () => 
 
 test("GET lets an ADMIN look up a retired product", async () => {
   const res = fakeRes();
-  await callController(productController.getProductById, 
+  await callController(
+    productController.getProductById,
     { params: { id: "2" }, user: { role: "ADMIN" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 200);
@@ -604,9 +651,10 @@ test("GET lets an ADMIN look up a retired product", async () => {
 test("GET hides a retired product from MANAGER and STAFF (404)", async () => {
   for (const role of ["MANAGER", "STAFF"]) {
     const res = fakeRes();
-    await callController(productController.getProductById, 
+    await callController(
+      productController.getProductById,
       { params: { id: "2" }, user: { role } },
-      res
+      res,
     );
     assert.equal(res.statusCode, 404, role);
   }
@@ -614,9 +662,10 @@ test("GET hides a retired product from MANAGER and STAFF (404)", async () => {
 
 test("GET still returns an active product to everyone", async () => {
   const res = fakeRes();
-  await callController(productController.getProductById, 
+  await callController(
+    productController.getProductById,
     { params: { id: "1" }, user: { role: "STAFF" } },
-    res
+    res,
   );
 
   assert.equal(res.statusCode, 200);
@@ -626,7 +675,11 @@ test("GET still returns an active product to everyone", async () => {
 // ---- Review: delete/restore are atomic and report no-ops ----------------
 test("DELETE on an already retired product returns 409 and writes nothing", async () => {
   const res = fakeRes();
-  await callController(productController.deleteProduct, { params: { id: "2" } }, res);
+  await callController(
+    productController.deleteProduct,
+    { params: { id: "2" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 409);
   assert.match(res.body.error.message, /already retired/);
@@ -635,7 +688,11 @@ test("DELETE on an already retired product returns 409 and writes nothing", asyn
 
 test("PATCH restore on an active product returns 409 and writes nothing", async () => {
   const res = fakeRes();
-  await callController(productController.restoreProduct, { params: { id: "1" } }, res);
+  await callController(
+    productController.restoreProduct,
+    { params: { id: "1" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 409);
   assert.match(res.body.error.message, /already active/);
@@ -646,7 +703,11 @@ test("DELETE never throws a 500 if the product vanishes mid-request", async () =
   // update on a missing row throws Prisma error P2025. The service
   // catches it and returns null, which becomes a clean 404 (not a 500).
   const res = fakeRes();
-  await callController(productController.deleteProduct, { params: { id: "999" } }, res);
+  await callController(
+    productController.deleteProduct,
+    { params: { id: "999" } },
+    res,
+  );
 
   assert.equal(res.statusCode, 404);
 });
@@ -660,7 +721,11 @@ test("DELETE success uses only ONE database call", async () => {
   };
   try {
     const res = fakeRes();
-    await callController(productController.deleteProduct, { params: { id: "1" } }, res);
+    await callController(
+      productController.deleteProduct,
+      { params: { id: "1" } },
+      res,
+    );
 
     assert.equal(res.statusCode, 200);
     assert.equal(calls.length, 1); // the single update
@@ -679,7 +744,11 @@ test("a database error other than P2025 is not hidden", async () => {
   };
   try {
     const res = fakeRes();
-    await callController(productController.deleteProduct, { params: { id: "1" } }, res);
+    await callController(
+      productController.deleteProduct,
+      { params: { id: "1" } },
+      res,
+    );
 
     assert.equal(res.statusCode, 500);
   } finally {
@@ -693,7 +762,7 @@ test("server.js reads PORT from the environment", () => {
   const fs = require("node:fs");
   const server = fs.readFileSync(
     path.join(__dirname, "..", "src", "server.js"),
-    "utf8"
+    "utf8",
   );
 
   // Either process.env.PORT or the validated env.PORT (src/config/env.js).

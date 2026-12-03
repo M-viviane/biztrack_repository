@@ -1,8 +1,5 @@
 const prisma = require("../config/prisma");
-const {
-  ConflictError,
-  NotFoundError,
-} = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 
 // Shown with every movement: who moved the stock (never email/password).
@@ -112,7 +109,7 @@ const stockOut = async ({ productId, quantity, reference, userId }) => {
     // Prevent negative stock
     if (inventory.quantity < quantityNumber) {
       throw new ConflictError(
-        `Insufficient stock. Available quantity: ${inventory.quantity}`
+        `Insufficient stock. Available quantity: ${inventory.quantity}`,
       );
     }
 

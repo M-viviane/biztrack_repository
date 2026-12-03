@@ -9,7 +9,8 @@ const hashPassword = (password) => bcrypt.hash(password, BCRYPT_COST);
 // A one-time password an admin hands to a user (new account or reset).
 // 16 random URL-safe characters (~96 bits). The user must change it at
 // their first login.
-const generateTemporaryPassword = () => crypto.randomBytes(12).toString("base64url");
+const generateTemporaryPassword = () =>
+  crypto.randomBytes(12).toString("base64url");
 
 module.exports = {
   BCRYPT_COST,

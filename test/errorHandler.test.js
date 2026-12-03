@@ -171,7 +171,9 @@ test("Prisma P2025 (record not found) becomes 404 NOT_FOUND", async () => {
 
 test("Prisma P2003 (foreign key) becomes 400 BAD_REQUEST without internals", async () => {
   createImpl = async () => {
-    throw prismaError("P2003", { field_name: "product_category_id_fkey (index)" });
+    throw prismaError("P2003", {
+      field_name: "product_category_id_fkey (index)",
+    });
   };
 
   const res = await createProduct();
@@ -225,7 +227,11 @@ test("in production, no stack trace or internal message is sent", async () => {
 
   assert.equal(res.status, 500);
   assert.deepEqual(res.body, {
-    error: { code: "INTERNAL_ERROR", message: "Something went wrong", details: null },
+    error: {
+      code: "INTERNAL_ERROR",
+      message: "Something went wrong",
+      details: null,
+    },
   });
   assert.doesNotMatch(text, /db-host/);
   assert.doesNotMatch(text, /at .*\.js/);
@@ -311,7 +317,7 @@ test("productController has no try/catch (Express 5 forwards errors)", () => {
   const fs = require("node:fs");
   const source = fs.readFileSync(
     path.join(__dirname, "..", "src", "controllers", "productController.js"),
-    "utf8"
+    "utf8",
   );
 
   assert.doesNotMatch(source, /\btry\s*\{/);

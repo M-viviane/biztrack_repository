@@ -1,7 +1,9 @@
-
 const prisma = require("../config/prisma");
 const { AppError, ConflictError, NotFoundError } = require("../utils/AppError");
-const { generateTemporaryPassword, hashPassword } = require("../utils/password");
+const {
+  generateTemporaryPassword,
+  hashPassword,
+} = require("../utils/password");
 const { revokeAllForUser } = require("./sessionService");
 
 // User management is ADMIN-only (see src/routes/userRoutes.js).
@@ -29,7 +31,11 @@ const PUBLIC_USER_SELECT = {
 // Prisma P2025 (no row to update) -> 404 with a clear message.
 const updateUser = async (db, id, data) => {
   try {
-    return await db.users.update({ where: { id }, data, select: PUBLIC_USER_SELECT });
+    return await db.users.update({
+      where: { id },
+      data,
+      select: PUBLIC_USER_SELECT,
+    });
   } catch (error) {
     if (error.code === "P2025") throw new NotFoundError("User not found");
     throw error;
@@ -40,7 +46,11 @@ const updateUser = async (db, id, data) => {
 const findRole = async (name) => {
   const role = await prisma.roles.findFirst({ where: { name } });
   if (!role) {
-    throw new AppError(`Role ${name} is not set up. Run npm run db:seed.`, 500, "INTERNAL_ERROR");
+    throw new AppError(
+      `Role ${name} is not set up. Run npm run db:seed.`,
+      500,
+      "INTERNAL_ERROR",
+    );
   }
   return role;
 };
@@ -124,7 +134,10 @@ const deactivateUser = async (id, actingUserId) => {
   }
 
   return prisma.$transaction(async (tx) => {
-    const user = await updateUser(tx, id, { isActive: false, tokenVersion: { increment: 1 } });
+    const user = await updateUser(tx, id, {
+      isActive: false,
+      tokenVersion: { increment: 1 },
+    });
     await revokeAllForUser(tx, id);
     return user;
   });
@@ -142,7 +155,9 @@ const activateUser = (id) => updateUser(prisma, id, { isActive: true });
 // Admins change their own password with POST /api/auth/change-password.
 const resetPassword = async (id, actingUserId) => {
   if (id === actingUserId) {
-    throw new ConflictError("Use POST /api/auth/change-password to change your own password");
+    throw new ConflictError(
+      "Use POST /api/auth/change-password to change your own password",
+    );
   }
 
   const temporaryPassword = generateTemporaryPassword();
@@ -160,7 +175,6 @@ const resetPassword = async (id, actingUserId) => {
 
   return { user, temporaryPassword };
 };
-
 
 // ======================================
 // EXPORT FUNCTIONS

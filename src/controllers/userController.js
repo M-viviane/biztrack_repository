@@ -31,7 +31,11 @@ const createUser = async (req, res) => {
 
 // CHANGE ROLE
 const changeRole = async (req, res) => {
-  const user = await userService.changeRole(req.params.id, req.body.role, req.user.id);
+  const user = await userService.changeRole(
+    req.params.id,
+    req.body.role,
+    req.user.id,
+  );
 
   res.status(200).json({ data: user });
 };

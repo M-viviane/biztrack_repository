@@ -42,7 +42,7 @@ const model = (name) =>
         if (overrides[key]) return overrides[key](args);
         return defaultAnswer(String(method));
       },
-    }
+    },
   );
 
 const fakePrisma = new Proxy(
@@ -57,7 +57,7 @@ const fakePrisma = new Proxy(
       if (name === "users") return withSessionUsers(model(name));
       return model(name);
     },
-  }
+  },
 );
 
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
@@ -176,26 +176,61 @@ test("a non-numeric id is a 400 VALIDATION_ERROR on every :id route", async () =
 
 test("invalid request bodies are a 400 VALIDATION_ERROR with field details", async () => {
   const cases = [
-    ["POST", "/api/users", { email: "not-an-email", role: "OWNER" }, ["name", "email", "role"]],
+    [
+      "POST",
+      "/api/users",
+      { email: "not-an-email", role: "OWNER" },
+      ["name", "email", "role"],
+    ],
     ["PATCH", "/api/users/2/role", { role: "admin" }, ["role"]],
-    ["POST", "/api/auth/change-password", { currentPassword: "same-password", newPassword: "same-password" }, ["newPassword"]],
+    [
+      "POST",
+      "/api/auth/change-password",
+      { currentPassword: "same-password", newPassword: "same-password" },
+      ["newPassword"],
+    ],
     ["POST", "/api/auth/login", {}, ["email", "password"]],
     ["POST", "/api/suppliers", { name: "" }, ["name"]],
-    ["POST", "/api/expenses", { title: "Rent", category: "FOOD", amount: -5 }, ["category", "amount"]],
+    [
+      "POST",
+      "/api/expenses",
+      { title: "Rent", category: "FOOD", amount: -5 },
+      ["category", "amount"],
+    ],
     ["PUT", "/api/expenses/1", { amount: 0 }, ["amount"]],
-    ["POST", "/api/inventory/stock-in", { productId: 1, quantity: 0 }, ["quantity"]],
+    [
+      "POST",
+      "/api/inventory/stock-in",
+      { productId: 1, quantity: 0 },
+      ["quantity"],
+    ],
     ["POST", "/api/inventory/stock-out", { quantity: 2 }, ["productId"]],
     ["POST", "/api/sales", { items: [] }, ["items"]],
-    ["POST", "/api/purchase", { supplierId: 1, userId: 1, items: [{ productId: 1, quantity: 1, unitCost: -1 }] }, ["items.0.unitCost"]],
+    [
+      "POST",
+      "/api/purchase",
+      {
+        supplierId: 1,
+        userId: 1,
+        items: [{ productId: 1, quantity: 1, unitCost: -1 }],
+      },
+      ["items.0.unitCost"],
+    ],
     ["PUT", "/api/purchase/1", { userId: 2 }, ["supplierId"]],
   ];
 
   for (const [method, url, body, fields] of cases) {
-    const res = await request(method, url, { body, role: url === "/api/auth/login" ? null : "ADMIN" });
+    const res = await request(method, url, {
+      body,
+      role: url === "/api/auth/login" ? null : "ADMIN",
+    });
     assertError(res, 400, "VALIDATION_ERROR");
     const got = res.body.error.details.map((d) => d.field);
     for (const field of fields) {
-      assert.ok(got.includes(field), `${method} ${url}: expected ${field} in ${got}`);
+      assert.ok(
+        got.includes(field),
+        `${method} ${url}: expected ${field} in ${got}`,
+      );
     }
   }
 });
@@ -216,7 +251,9 @@ test("login with a wrong email is 401 UNAUTHORIZED", async () => {
 test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT", async () => {
   overrides["roles.findFirst"] = async () => ({ id: 3, name: "STAFF" });
   overrides["users.create"] = async () => {
-    const error = new Error("Unique constraint failed on the fields: (`email`)");
+    const error = new Error(
+      "Unique constraint failed on the fields: (`email`)",
+    );
     error.code = "P2002";
     error.meta = { target: ["email"] };
     throw error;
@@ -232,7 +269,14 @@ test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT",
 
 // ---- 404: missing records ------------------------------------------------
 test("missing records are 404 NOT_FOUND", async () => {
-  for (const model of ["suppliers", "purchases", "sales", "expense", "inventory", "users"]) {
+  for (const model of [
+    "suppliers",
+    "purchases",
+    "sales",
+    "expense",
+    "inventory",
+    "users",
+  ]) {
     overrides[`${model}.findUnique`] = async () => null;
   }
 
@@ -262,8 +306,15 @@ test("selling a product that does not exist is 404 NOT_FOUND", async () => {
 
 // ---- 409: business rules -------------------------------------------------
 test("selling more than the stock is 409 CONFLICT", async () => {
-  overrides["product.findUnique"] = async () => ({ id: 1, isActive: true, selling_price: 500 });
-  overrides["inventory.findUnique"] = async () => ({ productId: 1, quantity: 2 });
+  overrides["product.findUnique"] = async () => ({
+    id: 1,
+    isActive: true,
+    selling_price: 500,
+  });
+  overrides["inventory.findUnique"] = async () => ({
+    productId: 1,
+    quantity: 2,
+  });
 
   const res = await request("POST", "/api/sales", {
     role: "STAFF",
@@ -295,7 +346,11 @@ test("creating a purchase succeeds (stock is increased through tx.inventory)", a
   };
 
   const res = await request("POST", "/api/purchase", {
-    body: { supplierId: 1, userId: 1, items: [{ productId: 1, quantity: 5, unitCost: 100 }] },
+    body: {
+      supplierId: 1,
+      userId: 1,
+      items: [{ productId: 1, quantity: 5, unitCost: 100 }],
+    },
   });
 
   assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -308,7 +363,7 @@ test("a crash in any service is a generic 500 in production", async () => {
   const originalNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
   overrides["sales.findMany"] = async () => {
-    throw new Error("relation \"sales\" does not exist");
+    throw new Error('relation "sales" does not exist');
   };
 
   try {
@@ -316,7 +371,11 @@ test("a crash in any service is a generic 500 in production", async () => {
 
     assert.equal(res.status, 500);
     assert.deepEqual(res.body, {
-      error: { code: "INTERNAL_ERROR", message: "Something went wrong", details: null },
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Something went wrong",
+        details: null,
+      },
     });
   } finally {
     process.env.NODE_ENV = originalNodeEnv;

@@ -9,10 +9,12 @@ const { seed, seedFirstAdmin, ROLES } = require("../prisma/seed");
 
 const fakeDb = ({ roles = [], users = [] } = {}) => {
   const state = { roles: [...roles], users: [...users] };
-  const matches = (row, where) => Object.entries(where).every(([k, v]) => row[k] === v);
+  const matches = (row, where) =>
+    Object.entries(where).every(([k, v]) => row[k] === v);
   const prisma = {
     roles: {
-      findFirst: async ({ where }) => state.roles.find((r) => matches(r, where)) ?? null,
+      findFirst: async ({ where }) =>
+        state.roles.find((r) => matches(r, where)) ?? null,
       create: async ({ data }) => {
         const row = { id: state.roles.length + 1, ...data };
         state.roles.push(row);
@@ -20,8 +22,10 @@ const fakeDb = ({ roles = [], users = [] } = {}) => {
       },
     },
     users: {
-      findFirst: async ({ where }) => state.users.find((u) => matches(u, where)) ?? null,
-      findUnique: async ({ where }) => state.users.find((u) => matches(u, where)) ?? null,
+      findFirst: async ({ where }) =>
+        state.users.find((u) => matches(u, where)) ?? null,
+      findUnique: async ({ where }) =>
+        state.users.find((u) => matches(u, where)) ?? null,
       create: async ({ data }) => {
         const row = { id: state.users.length + 1, ...data };
         state.users.push(row);
@@ -46,7 +50,10 @@ test("an empty database gets the three roles and the first ADMIN", async () => {
 
   await seed(prisma, ENV, (line) => logs.push(line));
 
-  assert.deepEqual(state.roles.map((r) => r.name), ROLES.map((r) => r.name));
+  assert.deepEqual(
+    state.roles.map((r) => r.name),
+    ROLES.map((r) => r.name),
+  );
   assert.equal(state.users.length, 1);
   const [admin] = state.users;
   assert.equal(admin.email, "owner@shop.com");
@@ -65,7 +72,11 @@ test("running the seed again changes nothing", async () => {
   await seed(prisma, ENV, quiet);
   const snapshot = JSON.stringify(state);
 
-  await seed(prisma, { ...ENV, SEED_ADMIN_PASSWORD: "a-different-password" }, quiet);
+  await seed(
+    prisma,
+    { ...ENV, SEED_ADMIN_PASSWORD: "a-different-password" },
+    quiet,
+  );
   assert.equal(JSON.stringify(state), snapshot);
 });
 
@@ -82,15 +93,23 @@ test("no second admin if one already exists; an existing email is never touched"
     roles: [{ id: 1, name: "ADMIN" }],
     users: [{ id: 1, email: "boss@shop.com", role_id: 1 }],
   });
-  assert.equal(await seedFirstAdmin(existingAdmin.prisma, ENV, quiet), "skipped-admin-exists");
+  assert.equal(
+    await seedFirstAdmin(existingAdmin.prisma, ENV, quiet),
+    "skipped-admin-exists",
+  );
   assert.equal(existingAdmin.state.users.length, 1);
 
   const emailTaken = fakeDb({
     roles: [{ id: 1, name: "ADMIN" }],
     users: [{ id: 1, email: "owner@shop.com", role_id: 3, password: "old" }],
   });
-  assert.equal(await seedFirstAdmin(emailTaken.prisma, ENV, quiet), "skipped-email-taken");
-  assert.deepEqual(emailTaken.state.users, [{ id: 1, email: "owner@shop.com", role_id: 3, password: "old" }]);
+  assert.equal(
+    await seedFirstAdmin(emailTaken.prisma, ENV, quiet),
+    "skipped-email-taken",
+  );
+  assert.deepEqual(emailTaken.state.users, [
+    { id: 1, email: "owner@shop.com", role_id: 3, password: "old" },
+  ]);
 });
 
 test("bad first-admin settings stop the seed with a clear message", async () => {

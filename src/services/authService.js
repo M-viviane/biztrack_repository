@@ -21,7 +21,11 @@ const getDummyHash = async () => {
 };
 
 // Never send the password hash or the token version to the client.
-const toPublicUser = ({ password: _password, tokenVersion: _tokenVersion, ...user }) => user;
+const toPublicUser = ({
+  password: _password,
+  tokenVersion: _tokenVersion,
+  ...user
+}) => user;
 
 // ===============================
 // LOGIN USER
@@ -30,17 +34,17 @@ const toPublicUser = ({ password: _password, tokenVersion: _tokenVersion, ...use
 const loginUser = async ({ email, password }) => {
   const user = await prisma.users.findUnique({
     where: {
-      email: normalizeEmail(email)
+      email: normalizeEmail(email),
     },
     include: {
-      roles: true
-    }
+      roles: true,
+    },
   });
 
   // Same work and same message whether the email or the password is wrong.
   const passwordMatch = await bcrypt.compare(
     password,
-    user?.password || (await getDummyHash())
+    user?.password || (await getDummyHash()),
   );
 
   if (!user || !user.password || !passwordMatch) {
@@ -79,7 +83,11 @@ const loginUser = async ({ email, password }) => {
 const changePassword = async ({ userId, currentPassword, newPassword }) => {
   const user = await prisma.users.findUnique({ where: { id: userId } });
 
-  if (!user || !user.password || !(await bcrypt.compare(currentPassword, user.password))) {
+  if (
+    !user ||
+    !user.password ||
+    !(await bcrypt.compare(currentPassword, user.password))
+  ) {
     // 400, not 401: the user IS logged in, the typed password is just wrong.
     throw new AppError("Current password is incorrect", 400, "BAD_REQUEST", {
       field: "currentPassword",
@@ -108,10 +116,10 @@ const changePassword = async ({ userId, currentPassword, newPassword }) => {
 // REFRESH AND LOGOUT
 // ===============================
 
-const refresh = ({ refreshToken }) => sessionService.refreshSession(refreshToken);
+const refresh = ({ refreshToken }) =>
+  sessionService.refreshSession(refreshToken);
 
 const logout = ({ refreshToken }) => sessionService.endSession(refreshToken);
-
 
 module.exports = {
   BCRYPT_COST,

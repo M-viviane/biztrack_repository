@@ -11,7 +11,7 @@ const login = async (req, res) => {
   const result = await authService.loginUser({ email, password });
 
   res.status(200).json({
-    data: result
+    data: result,
   });
 };
 
@@ -29,7 +29,9 @@ const changePassword = async (req, res) => {
 
 // REFRESH: swaps a refresh token for a new access + refresh token pair.
 const refresh = async (req, res) => {
-  const tokens = await authService.refresh({ refreshToken: req.body.refreshToken });
+  const tokens = await authService.refresh({
+    refreshToken: req.body.refreshToken,
+  });
 
   res.status(200).json({ data: tokens });
 };

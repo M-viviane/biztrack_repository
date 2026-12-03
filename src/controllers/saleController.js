@@ -11,16 +11,16 @@ const createSale = async (req, res) => {
   });
 
   res.status(201).json({
-     data: sale 
-    });
+    data: sale,
+  });
 };
 
 const getSales = async (req, res) => {
   const sales = await saleService.getSales();
 
   res.status(200).json({
-     data: sales 
-    });
+    data: sales,
+  });
 };
 
 const getSaleById = async (req, res) => {

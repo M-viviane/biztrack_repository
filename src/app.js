@@ -62,9 +62,9 @@ app.get(
   roleMiddleware("ADMIN"),
   (req, res) => {
     res.json({
-      message: "Welcome Admin! You have access."
+      message: "Welcome Admin! You have access.",
     });
-  }
+  },
 );
 
 // ========================================
@@ -77,9 +77,9 @@ app.get(
   roleMiddleware("MANAGER"),
   (req, res) => {
     res.json({
-      message: "Welcome Manager! You have access."
+      message: "Welcome Manager! You have access.",
     });
-  }
+  },
 );
 // ========================================
 // TASK 42 — STAFF TEST ROUTE
@@ -91,9 +91,9 @@ app.get(
   roleMiddleware("STAFF"),
   (req, res) => {
     res.json({
-      message: "Welcome Staff! You have access."
+      message: "Welcome Staff! You have access.",
     });
-  }
+  },
 );
 
 // =============================================

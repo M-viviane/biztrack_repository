@@ -15,14 +15,14 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(saleRequests.create),
-  saleController.createSale
+  saleController.createSale,
 );
 
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  saleController.getSales
+  saleController.getSales,
 );
 
 router.get(
@@ -30,7 +30,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(saleRequests.byId),
-  saleController.getSaleById
+  saleController.getSaleById,
 );
 
 module.exports = router;

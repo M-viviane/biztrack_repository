@@ -24,7 +24,9 @@ const withProducts = (category, include) => {
   const filter = include?.product?.where;
   return {
     ...category,
-    product: products.filter((p) => p.category_id === category.id && matches(p, filter)),
+    product: products.filter(
+      (p) => p.category_id === category.id && matches(p, filter),
+    ),
   };
 };
 
@@ -38,7 +40,9 @@ const fakePrisma = {
       return row;
     },
     findMany: async ({ where, include }) =>
-      categories.filter((c) => matches(c, where)).map((c) => withProducts(c, include)),
+      categories
+        .filter((c) => matches(c, where))
+        .map((c) => withProducts(c, include)),
     findFirst: async ({ where, include }) => {
       const row = categories.find((c) => matches(c, where));
       return row ? withProducts(row, include) : null;
@@ -130,8 +134,14 @@ test("GET / lists active categories with only their active products", async () =
   const res = await request("GET", "/api/category");
 
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data.map((c) => c.id), [1]);
-  assert.deepEqual(res.body.data[0].product.map((p) => p.id), [10]);
+  assert.deepEqual(
+    res.body.data.map((c) => c.id),
+    [1],
+  );
+  assert.deepEqual(
+    res.body.data[0].product.map((p) => p.id),
+    [10],
+  );
   assert.deepEqual(lastInclude.product.where, { isActive: true });
 });
 
@@ -140,7 +150,10 @@ test("GET /:id returns an active category with only its active products", async 
 
   assert.equal(res.status, 200);
   assert.equal(res.body.data.name, "Soaps");
-  assert.deepEqual(res.body.data.product.map((p) => p.id), [10]);
+  assert.deepEqual(
+    res.body.data.product.map((p) => p.id),
+    [10],
+  );
 });
 
 test("GET /:id is 404 for a retired or unknown category", async () => {
@@ -170,12 +183,18 @@ test("PUT changes only the fields sent, with ONE conditional write", async () =>
   assert.equal(res.body.data.description, "Bath"); // not sent, kept
   assert.equal(res.body.data.isActive, true); // isActive stripped
   assert.deepEqual(writes, [
-    { method: "update", where: { id: 1, isActive: true }, data: { name: "Soaps & gels" } },
+    {
+      method: "update",
+      where: { id: 1, isActive: true },
+      data: { name: "Soaps & gels" },
+    },
   ]);
 });
 
 test("PUT on a retired category is 404 and changes nothing", async () => {
-  const res = await request("PUT", "/api/category/2", { body: { name: "Back?" } });
+  const res = await request("PUT", "/api/category/2", {
+    body: { name: "Back?" },
+  });
 
   assert.equal(res.status, 404);
   assert.equal(writes.length, 0);
@@ -196,7 +215,11 @@ test("DELETE retires the category with one write and keeps the row", async () =>
   assert.equal(res.status, 200);
   assert.equal(res.body.data.isActive, false);
   assert.deepEqual(writes, [
-    { method: "update", where: { id: 1, isActive: true }, data: { isActive: false } },
+    {
+      method: "update",
+      where: { id: 1, isActive: true },
+      data: { isActive: false },
+    },
   ]);
   assert.equal(categories.length, 2); // row kept, so products still point to it
 });
