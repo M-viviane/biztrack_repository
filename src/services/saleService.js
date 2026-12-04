@@ -1,12 +1,15 @@
 const prisma = require("../config/prisma");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
 
 // =========================
 // CREATE SALE
 // =========================
+// userId must be the logged-in user's id (req.user.id), never a value
+// from the request body. items are already checked by Zod (at least one,
+// each with a positive integer productId and quantity).
 const createSale = async ({ userId, items }) => {
-  if (!items || !Array.isArray(items) || items.length === 0) {
-    throw new Error("Sale must contain at least one item");
-  }
+  const sellerId = requireUserId(userId, "record a sale");
 
   const result = await prisma.$transaction(async (tx) => {
     let totalAmount = 0;
@@ -16,14 +19,6 @@ const createSale = async ({ userId, items }) => {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
 
-      if (!productId || !quantity) {
-        throw new Error("productId and quantity are required");
-      }
-
-      if (quantity <= 0) {
-        throw new Error("Quantity must be greater than 0");
-      }
-
       const product = await tx.product.findUnique({
         where: {
           id: productId,
@@ -31,12 +26,18 @@ const createSale = async ({ userId, items }) => {
       });
 
       if (!product) {
-        throw new Error(`Product ${productId} not found`);
+        throw new NotFoundError(`Product ${productId} not found`);
+      }
+
+      if (!product.isActive) {
+        throw new ConflictError(
+          `Product ${productId} is inactive and cannot be sold`,
+        );
       }
 
       if (product.selling_price === null) {
-        throw new Error(
-          `Selling price is not set for product ${productId}`
+        throw new ConflictError(
+          `Selling price is not set for product ${productId}`,
         );
       }
 
@@ -47,14 +48,12 @@ const createSale = async ({ userId, items }) => {
       });
 
       if (!inventory) {
-        throw new Error(
-          `Inventory not found for product ${productId}`
-        );
+        throw new ConflictError(`Inventory not found for product ${productId}`);
       }
 
       if (inventory.quantity < quantity) {
-        throw new Error(
-          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`
+        throw new ConflictError(
+          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`,
         );
       }
 
@@ -66,7 +65,7 @@ const createSale = async ({ userId, items }) => {
     // Create sale
     const sale = await tx.sales.create({
       data: {
-        user_id: userId ? Number(userId) : null,
+        user_id: sellerId,
         total_amount: totalAmount,
         sale_date: new Date(),
         created_at: new Date(),
@@ -118,6 +117,7 @@ const createSale = async ({ userId, items }) => {
           quantity,
           type: "OUT",
           reference: `SALE-${sale.id}`,
+          userId: sellerId,
         },
       });
     }
@@ -164,7 +164,7 @@ const getSaleById = async (id) => {
   });
 
   if (!sale) {
-    throw new Error("Sale not found");
+    throw new NotFoundError("Sale not found");
   }
 
   return sale;

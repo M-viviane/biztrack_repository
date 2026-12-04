@@ -1,134 +1,89 @@
 const prisma = require("../config/prisma");
+const { NotFoundError } = require("../utils/AppError");
+
+// Input is already checked by Zod (src/validators/categoryvalidator.js):
+// ids are positive integers, name is non-empty text, unknown fields dropped.
+
+// Only active products are shown inside a category.
+const activeProducts = {
+  product: {
+    where: { isActive: true },
+    orderBy: { id: "asc" },
+  },
+};
+
+const categoryNotFound = () => new NotFoundError("Category not found");
+
+// Runs ONE conditional write on an ACTIVE category, so nothing can retire
+// it between a "check" and the "write". If no active category has this id,
+// Prisma throws P2025, which becomes a 404.
+const writeActiveCategory = async (id, data) => {
+  try {
+    return await prisma.categories.update({
+      where: { id, isActive: true },
+      data,
+    });
+  } catch (error) {
+    if (error.code === "P2025") {
+      throw categoryNotFound();
+    }
+    throw error;
+  }
+};
 
 // =========================
 // CREATE CATEGORY
 // =========================
-
-const createCategory = async (data) => {
-  if (!data.name) {
-    throw new Error("Category name is required");
-  }
-
-  const category = await prisma.categories.create({
+const createCategory = async ({ name, description }) => {
+  return await prisma.categories.create({
     data: {
-      name: data.name,
-      description: data.description || null,
+      name,
+      description: description ?? null,
       created_at: new Date(),
       isActive: true,
     },
   });
-
-  return category;
 };
-
 
 // =========================
 // GET ALL ACTIVE CATEGORIES
 // =========================
-
 const getCategories = async () => {
-  const categories = await prisma.categories.findMany({
-    where: {
-      isActive: true,
-    },
-    include: {
-      product: true,
-    },
-    orderBy: {
-      id: "asc",
-    },
+  return await prisma.categories.findMany({
+    where: { isActive: true },
+    include: activeProducts,
+    orderBy: { id: "asc" },
   });
-
-  return categories;
 };
-
 
 // =========================
 // GET CATEGORY BY ID
 // =========================
-
 const getCategoryById = async (id) => {
   const category = await prisma.categories.findFirst({
-    where: {
-      id: Number(id),
-      isActive: true,
-    },
-    include: {
-      product: true,
-    },
+    where: { id, isActive: true },
+    include: activeProducts,
   });
 
   if (!category) {
-    throw new Error("Category not found");
+    throw categoryNotFound();
   }
 
   return category;
 };
-
 
 // =========================
 // UPDATE CATEGORY
 // =========================
-
-const updateCategory = async (id, data) => {
-  const existingCategory = await prisma.categories.findFirst({
-    where: {
-      id: Number(id),
-      isActive: true,
-    },
-  });
-
-  if (!existingCategory) {
-    throw new Error("Category not found");
-  }
-
-  const category = await prisma.categories.update({
-    where: {
-      id: Number(id),
-    },
-    data: {
-      name: data.name,
-      description: data.description,
-    },
-  });
-
-  return category;
-};
-
+// Only the fields that were sent are changed. Retired categories: 404.
+const updateCategory = async (id, data) => writeActiveCategory(id, data);
 
 // =========================
-// DELETE CATEGORY
-// SOFT DELETE
+// DELETE CATEGORY (SOFT DELETE)
 // =========================
-
-const deleteCategory = async (id) => {
-  const existingCategory = await prisma.categories.findFirst({
-    where: {
-      id: Number(id),
-      isActive: true,
-    },
-  });
-
-  if (!existingCategory) {
-    throw new Error("Category not found");
-  }
-
-  const category = await prisma.categories.update({
-    where: {
-      id: Number(id),
-    },
-    data: {
-      isActive: false,
-    },
-  });
-
-  return category;
-};
-
-
-// =========================
-// EXPORT
-// =========================
+// The row is kept (isActive = false) so products still point to it.
+const deleteCategory = async (id) =>
+  writeActiveCategory(id, { isActive: false });
 
 module.exports = {
   createCategory,

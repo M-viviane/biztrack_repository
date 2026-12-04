@@ -1,19 +1,24 @@
 const prisma = require("../config/prisma");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
+
+// Shown with every movement: who moved the stock (never email/password).
+const movementInclude = {
+  product: true,
+  user: {
+    select: { id: true, name: true },
+  },
+};
 
 // =========================
 // STOCK IN
 // =========================
-const stockIn = async ({ productId, quantity, reference }) => {
-  if (!productId || !quantity) {
-    throw new Error("productId and quantity are required");
-  }
-
+// productId and quantity are already positive integers (checked by Zod).
+// userId must be the logged-in user's id (req.user.id), never from the body.
+const stockIn = async ({ productId, quantity, reference, userId }) => {
+  const movedBy = requireUserId(userId, "move stock");
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
-
-  if (quantityNumber <= 0) {
-    throw new Error("Quantity must be greater than 0");
-  }
 
   // Check if product exists
   const product = await prisma.product.findUnique({
@@ -23,7 +28,13 @@ const stockIn = async ({ productId, quantity, reference }) => {
   });
 
   if (!product) {
-    throw new Error("Product not found");
+    throw new NotFoundError("Product not found");
+  }
+
+  // Retired products cannot receive new stock.
+  // (Stock-out is still allowed so leftover stock can be written off.)
+  if (!product.isActive) {
+    throw new ConflictError("Product is inactive and cannot receive new stock");
   }
 
   // Create inventory if it does not exist,
@@ -51,6 +62,7 @@ const stockIn = async ({ productId, quantity, reference }) => {
       quantity: quantityNumber,
       type: "IN",
       reference: reference || null,
+      userId: movedBy,
     },
   });
 
@@ -63,15 +75,10 @@ const stockIn = async ({ productId, quantity, reference }) => {
 // =========================
 // STOCK OUT
 // =========================
-const stockOut = async ({ productId, quantity, reference }) => {
-  if (!productId) {
-    throw new Error("Product ID is required");
-  }
-
-  if (!quantity || Number(quantity) <= 0) {
-    throw new Error("Quantity must be greater than 0");
-  }
-
+// productId and quantity are already positive integers (checked by Zod).
+// userId must be the logged-in user's id (req.user.id), never from the body.
+const stockOut = async ({ productId, quantity, reference, userId }) => {
+  const movedBy = requireUserId(userId, "move stock");
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
 
@@ -83,7 +90,7 @@ const stockOut = async ({ productId, quantity, reference }) => {
   });
 
   if (!product) {
-    throw new Error("Product not found");
+    throw new NotFoundError("Product not found");
   }
 
   // Transaction
@@ -96,13 +103,13 @@ const stockOut = async ({ productId, quantity, reference }) => {
     });
 
     if (!inventory) {
-      throw new Error("Inventory record not found");
+      throw new ConflictError("Inventory record not found");
     }
 
     // Prevent negative stock
     if (inventory.quantity < quantityNumber) {
-      throw new Error(
-        `Insufficient stock. Available quantity: ${inventory.quantity}`
+      throw new ConflictError(
+        `Insufficient stock. Available quantity: ${inventory.quantity}`,
       );
     }
 
@@ -126,6 +133,7 @@ const stockOut = async ({ productId, quantity, reference }) => {
         quantity: quantityNumber,
         type: "OUT",
         reference: reference || null,
+        userId: movedBy,
       },
     });
 
@@ -166,7 +174,7 @@ const getInventoryByProduct = async (productId) => {
   });
 
   if (!inventory) {
-    throw new Error("Inventory not found for this product");
+    throw new NotFoundError("Inventory not found for this product");
   }
 
   return inventory;
@@ -177,9 +185,7 @@ const getInventoryByProduct = async (productId) => {
 // =========================
 const getMovements = async () => {
   return await prisma.inventoryMovement.findMany({
-    include: {
-      product: true,
-    },
+    include: movementInclude,
     orderBy: {
       createdAt: "asc",
     },
@@ -194,9 +200,7 @@ const getMovementsByProduct = async (productId) => {
     where: {
       productId: Number(productId),
     },
-    include: {
-      product: true,
-    },
+    include: movementInclude,
     orderBy: {
       createdAt: "asc",
     },

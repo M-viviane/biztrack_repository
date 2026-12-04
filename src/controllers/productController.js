@@ -1,94 +1,82 @@
 const productService = require("../services/productService");
+const { NotFoundError } = require("../utils/AppError");
+
+// No try/catch here: Express 5 forwards errors thrown in async handlers
+// to the global error handler (src/middleware/errorHandler.js).
+
+const productNotFound = () => new NotFoundError("Product not found");
 
 // POST - Create product
 const createProduct = async (req, res) => {
-  try {
-    const product = await productService.createProduct(req.body);
+  const product = await productService.createProduct(req.body);
 
-    res.status(201).json(product);
-  } catch (error) {
-    res.status(500).json({
-      message: "Failed to create product",
-      error: error.message,
-    });
-  }
+  res.status(201).json({
+    data: product,
+  });
 };
-
 
 // GET - Get all products
 const getProducts = async (req, res) => {
-  try {
-    const products = await productService.getProducts();
+  const products = await productService.getProducts();
 
-    res.status(200).json(products);
-  } catch (error) {
-    res.status(500).json({
-      message: "Failed to get products",
-      error: error.message,
-    });
-  }
+  res.status(200).json({ data: products });
 };
-
 
 // GET - Get one product
 const getProductById = async (req, res) => {
-  try {
-    const id = Number(req.params.id);
+  const id = req.params.id;
 
-    const product = await productService.getProductById(id);
+  // Admins can also see retired products (isActive: false),
+  // so they can look one up before restoring it.
+  const includeRetired = req.user && req.user.role === "ADMIN";
 
-    if (!product) {
-      return res.status(404).json({
-        message: "Product not found",
-      });
-    }
+  const product = await productService.getProductById(id, { includeRetired });
 
-    res.status(200).json(product);
-  } catch (error) {
-    res.status(500).json({
-      message: "Failed to get product",
-      error: error.message,
-    });
+  if (!product) {
+    throw productNotFound();
   }
-};
 
+  res.status(200).json({ data: product });
+};
 
 // PUT - Update product
 const updateProduct = async (req, res) => {
-  try {
-    const id = Number(req.params.id);
+  const id = req.params.id;
 
-    const product = await productService.updateProduct(id, req.body);
+  const product = await productService.updateProduct(id, req.body);
 
-    res.status(200).json(product);
-  } catch (error) {
-    res.status(500).json({
-      message: "Failed to update product",
-      error: error.message,
-    });
+  if (!product) {
+    throw productNotFound();
   }
+
+  res.status(200).json({ data: product });
 };
 
-
-// DELETE - Delete product
+// DELETE - Retire product (soft delete)
 const deleteProduct = async (req, res) => {
-  try {
-    const id = Number(req.params.id);
+  const id = req.params.id;
 
-    const product = await productService.deleteProduct(id);
+  const product = await productService.deleteProduct(id);
 
-    res.status(200).json({
-      message: "Product deleted successfully",
-      product,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "Failed to delete product",
-      error: error.message,
-    });
+  if (!product) {
+    throw productNotFound();
   }
+
+  res.status(200).json({ data: product });
 };
 
+// PATCH - Restore a retired product
+const restoreProduct = async (req, res) => {
+  const id = req.params.id;
+
+  const product = await productService.restoreProduct(id);
+
+  if (!product) {
+    throw productNotFound();
+  }
+
+  res.status(200).json({ data: product });
+};
 
 module.exports = {
   createProduct,
@@ -96,4 +84,5 @@ module.exports = {
   getProductById,
   updateProduct,
   deleteProduct,
+  restoreProduct,
 };

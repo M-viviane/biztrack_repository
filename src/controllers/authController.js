@@ -1,69 +1,51 @@
 const authService = require("../services/authService");
 
-// ===============================
-// REGISTER
-// ===============================
-const register = async (req, res) => {
-  try {
-    const { name, email, password } = req.body;
+// No try/catch: Express 5 sends thrown errors to the global error handler.
+// The body is already checked by Zod (src/validators/authvalidator.js).
+// There is no register here: accounts are created by an admin.
 
-    // Validate required fields
-    if (!name || !email || !password) {
-      return res.status(400).json({
-        message: "Name, email and password are required"
-      });
-    }
+// LOGIN: returns the user, a 15-minute access token and a refresh token.
+const login = async (req, res) => {
+  const { email, password } = req.body;
 
-    // Register user
-    const user = await authService.registerUser({
-      name,
-      email,
-      password
-    });
+  const result = await authService.loginUser({ email, password });
 
-    res.status(201).json({
-      message: "User registered successfully",
-      data: user
-    });
-  } catch (error) {
-    res.status(400).json({
-      message: error.message
-    });
-  }
+  res.status(200).json({
+    data: result,
+  });
 };
 
-// ===============================
-// LOGIN
-// ===============================
-const login = async (req, res) => {
-  try {
-    const { email, password } = req.body;
+// CHANGE PASSWORD: the logged-in user picks a new password (also how a
+// temporary password from an admin is replaced). Returns new tokens.
+const changePassword = async (req, res) => {
+  const tokens = await authService.changePassword({
+    userId: req.user.id,
+    currentPassword: req.body.currentPassword,
+    newPassword: req.body.newPassword,
+  });
 
-    // Validate required fields
-    if (!email || !password) {
-      return res.status(400).json({
-        message: "Email and password are required"
-      });
-    }
+  res.status(200).json({ data: tokens });
+};
 
-    // Login user
-    const result = await authService.loginUser({
-      email,
-      password
-    });
+// REFRESH: swaps a refresh token for a new access + refresh token pair.
+const refresh = async (req, res) => {
+  const tokens = await authService.refresh({
+    refreshToken: req.body.refreshToken,
+  });
 
-    res.status(200).json({
-      message: "Login successful",
-      data: result
-    });
-  } catch (error) {
-    res.status(401).json({
-      message: error.message
-    });
-  }
+  res.status(200).json({ data: tokens });
+};
+
+// LOGOUT: revokes the refresh token (and every token from the same login).
+const logout = async (req, res) => {
+  await authService.logout({ refreshToken: req.body.refreshToken });
+
+  res.status(204).end();
 };
 
 module.exports = {
-  register,
-  login
+  login,
+  changePassword,
+  refresh,
+  logout,
 };

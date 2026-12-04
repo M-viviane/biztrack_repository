@@ -1,8 +1,12 @@
 const prisma = require("../config/prisma");
 
 const getDashboard = async () => {
-  // Total products
-  const totalProducts = await prisma.product.count();
+  // Total products (retired products are not counted)
+  const totalProducts = await prisma.product.count({
+    where: {
+      isActive: true,
+    },
+  });
 
   // Total sales
   const totalSales = await prisma.sales.count();
@@ -28,8 +32,14 @@ const getDashboard = async () => {
   // Profit
   const profit = totalRevenue - totalExpenses;
 
-  // Get all inventory records
+  // Get inventory records of active products only, so retired products
+  // do not add to stock totals or trigger low-stock alerts
   const inventory = await prisma.inventory.findMany({
+    where: {
+      product: {
+        isActive: true,
+      },
+    },
     select: {
       quantity: true,
     },
@@ -38,16 +48,16 @@ const getDashboard = async () => {
   // Total stock
   const totalStock = inventory.reduce(
     (total, item) => total + item.quantity,
-    0
+    0,
   );
 
   // Low stock
   const lowStockProducts = inventory.filter(
-    (item) => item.quantity <= 5
+    (item) => item.quantity <= 5,
   ).length;
 
- const highStockProducts = inventory.filter(
-    (item) => item.quantity >5
+  const highStockProducts = inventory.filter(
+    (item) => item.quantity > 5,
   ).length;
 
   return {
@@ -58,7 +68,7 @@ const getDashboard = async () => {
     profit,
     totalStock,
     lowStockProducts,
-    highStockProducts ,
+    highStockProducts,
   };
 };
 

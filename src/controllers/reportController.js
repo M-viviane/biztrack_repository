@@ -1,87 +1,50 @@
-
 const reportService = require("../services/reportService");
 
-// =========================
+// No try/catch: Express 5 sends thrown errors to the global error handler.
+
 // SALES SUMMARY
-// =========================
 const getSalesSummary = async (req, res) => {
-  try {
-    const summary = await reportService.getSalesSummary();
+  const summary = await reportService.getSalesSummary();
 
-    res.status(200).json({
-      message: "Sales summary retrieved successfully",
-      summary,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({
+    data: summary,
+  });
 };
 
-// =========================
 // EXPENSE SUMMARY
-// =========================
 const getExpenseSummary = async (req, res) => {
-  try {
-    const summary = await reportService.getExpenseSummary();
+  const summary = await reportService.getExpenseSummary();
 
-    res.status(200).json({
-      message: "Expense summary retrieved successfully",
-      summary,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({
+    data: summary,
+  });
 };
 
-// =========================
 // REVENUE
-// =========================
 const getRevenue = async (req, res) => {
-  try {
-    const result = await reportService.getRevenue();
+  const { revenue } = await reportService.getRevenue();
 
-    res.status(200).json({
-      message: "Revenue calculated successfully",
-      revenue: result.revenue,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({
+    data: { revenue },
+  });
 };
 
-// =========================
 // PROFIT
-// =========================
 const getProfit = async (req, res) => {
-  try {
-    const result = await reportService.getProfit();
+  const { revenue, totalExpenses, profit } = await reportService.getProfit();
 
-    res.status(200).json({
-      message: "Profit calculated successfully",
-      revenue: result.revenue,
-      totalExpenses: result.totalExpenses,
-      profit: result.profit,
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: error.message,
-    });
-  }
+  res.status(200).json({
+    data: {
+      revenue,
+      totalExpenses,
+      profit,
+    },
+  });
 };
 
-// =========================
-// EXPORTS
-// =========================
 module.exports = {
   getSalesSummary,
   getExpenseSummary,
   getRevenue,
   getProfit,
 };
-

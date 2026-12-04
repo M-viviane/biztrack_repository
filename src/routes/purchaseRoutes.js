@@ -3,40 +3,50 @@ const express = require("express");
 const router = express.Router();
 
 const purchaseController = require("../controllers/purchaseController");
-const authmiddleware= require("../middleware/authMiddleware");
-const rolemiddleware=require("../middleware/roleMiddleware");
+const authMiddleware = require("../middleware/authMiddleware");
+const roleMiddleware = require("../middleware/roleMiddleware");
+const validate = require("../middleware/validator");
+const { purchaseRequests } = require("../validators/purchasevalidator");
 
+// Order on every route: login -> role -> input check -> controller.
 
-// Create purchase
-router.post("/",
-    authmiddleware,
-    rolemiddleware("ADMIN","MANAGER"),
-    
-    purchaseController.createPurchase);
+router.post(
+  "/",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(purchaseRequests.create),
+  purchaseController.createPurchase,
+);
 
-// Get all purchases
-router.get("/",
-    authmiddleware,
-    rolemiddleware("ADMIN","MANAGER","STAFF"),
-    purchaseController.getPurchases);
+router.get(
+  "/",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  purchaseController.getPurchases,
+);
 
-// Get purchase by ID
-router.get("/:id",
-    authmiddleware,
-    rolemiddleware("ADMIN","MANAGER","STAFF"),
-    
-    purchaseController.getPurchaseById);
+router.get(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(purchaseRequests.byId),
+  purchaseController.getPurchaseById,
+);
 
-// Update purchase
-router.put("/:id",
-    authmiddleware,
-    rolemiddleware("ADMIN","MANAGER"),
-    purchaseController.updatePurchase);
+router.put(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(purchaseRequests.update),
+  purchaseController.updatePurchase,
+);
 
-// Delete purchase
-router.delete("/:id",
-    authmiddleware,
-    rolemiddleware("ADMIN"),
-    purchaseController.deletePurchase);
+router.delete(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("ADMIN"),
+  validate(purchaseRequests.byId),
+  purchaseController.deletePurchase,
+);
 
 module.exports = router;
