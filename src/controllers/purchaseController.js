@@ -3,8 +3,14 @@ const purchaseService = require("../services/purchaseService");
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 
 // CREATE
+// The buyer is always the logged-in user (set by authMiddleware).
+// Any userId sent in the request body is ignored (Zod strips it).
 const createPurchase = async (req, res) => {
-  const purchase = await purchaseService.createPurchase(req.body);
+  const purchase = await purchaseService.createPurchase({
+    supplierId: req.body.supplierId,
+    items: req.body.items,
+    userId: req.user.id,
+  });
 
   res.status(201).json({ data: purchase });
 };
@@ -24,11 +30,11 @@ const getPurchaseById = async (req, res) => {
 };
 
 // UPDATE
+// Only the supplier can change; who recorded the purchase never changes.
 const updatePurchase = async (req, res) => {
-  const purchase = await purchaseService.updatePurchase(
-    req.params.id,
-    req.body
-  );
+  const purchase = await purchaseService.updatePurchase(req.params.id, {
+    supplierId: req.body.supplierId,
+  });
 
   res.status(200).json({ data: purchase });
 };

@@ -82,7 +82,8 @@ const updateCategory = async (id, data) => writeActiveCategory(id, data);
 // DELETE CATEGORY (SOFT DELETE)
 // =========================
 // The row is kept (isActive = false) so products still point to it.
-const deleteCategory = async (id) => writeActiveCategory(id, { isActive: false });
+const deleteCategory = async (id) =>
+  writeActiveCategory(id, { isActive: false });
 
 module.exports = {
   createCategory,

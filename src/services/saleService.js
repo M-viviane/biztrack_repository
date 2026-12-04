@@ -1,9 +1,6 @@
 const prisma = require("../config/prisma");
-const {
-  ConflictError,
-  NotFoundError,
-  UnauthorizedError,
-} = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
 
 // =========================
 // CREATE SALE
@@ -12,11 +9,7 @@ const {
 // from the request body. items are already checked by Zod (at least one,
 // each with a positive integer productId and quantity).
 const createSale = async ({ userId, items }) => {
-  const sellerId = Number(userId);
-
-  if (!Number.isInteger(sellerId) || sellerId <= 0) {
-    throw new UnauthorizedError("A logged-in user is required to record a sale");
-  }
+  const sellerId = requireUserId(userId, "record a sale");
 
   const result = await prisma.$transaction(async (tx) => {
     let totalAmount = 0;
@@ -38,13 +31,13 @@ const createSale = async ({ userId, items }) => {
 
       if (!product.isActive) {
         throw new ConflictError(
-          `Product ${productId} is inactive and cannot be sold`
+          `Product ${productId} is inactive and cannot be sold`,
         );
       }
 
       if (product.selling_price === null) {
         throw new ConflictError(
-          `Selling price is not set for product ${productId}`
+          `Selling price is not set for product ${productId}`,
         );
       }
 
@@ -55,14 +48,12 @@ const createSale = async ({ userId, items }) => {
       });
 
       if (!inventory) {
-        throw new ConflictError(
-          `Inventory not found for product ${productId}`
-        );
+        throw new ConflictError(`Inventory not found for product ${productId}`);
       }
 
       if (inventory.quantity < quantity) {
         throw new ConflictError(
-          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`
+          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`,
         );
       }
 
@@ -126,6 +117,7 @@ const createSale = async ({ userId, items }) => {
           quantity,
           type: "OUT",
           reference: `SALE-${sale.id}`,
+          userId: sellerId,
         },
       });
     }

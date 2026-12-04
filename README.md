@@ -71,11 +71,11 @@ Invalid configuration, the app will not start:
 
 ```bash
 npm run db:migrate   # create the tables
-npm run db:seed      # add the ADMIN, MANAGER and STAFF roles
+npm run db:seed      # add the ADMIN, MANAGER and STAFF roles and the first admin
 ```
 
-The seed is safe to run more than once. Sign-up needs the `STAFF` role, so
-run it before registering users.
+The seed is safe to run more than once: it only creates what is missing and
+never changes an existing user.
 
 ### 5. Run
 
@@ -93,49 +93,57 @@ curl http://localhost:5000/api/healthroutes
 
 ### 6. Create the first admin
 
-Everyone who registers gets the **STAFF** role. To make the first admin,
-register normally, then change that user's role in the database:
+There is **no public sign-up**: only an admin can create accounts. The first
+admin (the business owner) is created by the seed from these variables:
 
-```sql
-UPDATE users
-SET role_id = (SELECT id FROM roles WHERE name = 'ADMIN')
-WHERE email = 'you@example.com';
+| Variable              | What it is                                 |
+| --------------------- | ------------------------------------------ |
+| `SEED_ADMIN_EMAIL`    | The owner's email                          |
+| `SEED_ADMIN_PASSWORD` | Their password, **at least 12 characters** |
+| `SEED_ADMIN_NAME`     | Optional, default `Owner`                  |
+
+```bash
+SEED_ADMIN_EMAIL=owner@shop.com SEED_ADMIN_PASSWORD='a-long-secret-password' npm run db:seed
 ```
 
-Log in again afterwards so your new token carries the ADMIN role.
+It is skipped if an admin already exists, and a bad value stops it with a
+clear message. Remove `SEED_ADMIN_PASSWORD` from the environment afterwards.
+That admin then creates everyone else (see [Managing users](#managing-users-admin)).
 
 ## npm scripts
 
-| Script                   | What it does                                                 |
-| ------------------------ | ------------------------------------------------------------ |
-| `npm start`              | Start the server                                             |
-| `npm run dev`            | Start with nodemon (auto-restart)                            |
-| `npm test`               | Run all tests                                                |
-| `npm run lint`           | Check code with ESLint and formatting with Prettier          |
-| `npm run lint:fix`       | Fix what ESLint and Prettier can fix                         |
-| `npm run format`         | Format all files with Prettier                               |
-| `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
-| `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
-| `npm run db:seed`        | Add the roles the app needs                                  |
+| Script                   | What it does                                                       |
+| ------------------------ | ------------------------------------------------------------------ |
+| `npm start`              | Start the server                                                   |
+| `npm run dev`            | Start with nodemon (auto-restart)                                  |
+| `npm test`               | Run all tests                                                      |
+| `npm run lint`           | Check code with ESLint and formatting with Prettier                |
+| `npm run lint:fix`       | Fix what ESLint and Prettier can fix                               |
+| `npm run format`         | Format all files with Prettier                                     |
+| `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)                |
+| `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma`       |
+| `npm run db:seed`        | Add the roles and the first admin (see step 6)                     |
+| `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 
 ## Using the API
 
 ### Log in
 
-```bash
-# 1. Register (new users get the STAFF role; password: 8+ characters)
-curl -X POST http://localhost:5000/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Ama","email":"ama@example.com","password":"a-good-password"}'
+Accounts are created by an admin (see [Managing users](#managing-users-admin)).
 
-# 2. Log in to get a token
+```bash
+# Log in to get an access token and a refresh token
 curl -X POST http://localhost:5000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ama@example.com","password":"a-good-password"}'
-# {"data":{"user":{...},"token":"eyJ..."}}
+# {"data":{"user":{...},"accessToken":"eyJ...","refreshToken":"q3V...","expiresIn":900}}
 ```
 
-Send the token on every other request. It is valid for **1 day**.
+Emails are trimmed and lower-cased, so ` Ama@Example.com` and
+`ama@example.com` are the same account.
+
+Send the **access token** on every other request. It is valid for
+**15 minutes**.
 
 ```bash
 curl http://localhost:5000/api/products \
@@ -144,6 +152,93 @@ curl http://localhost:5000/api/products \
 
 Without a valid token you get **401**. With a role that is not allowed you
 get **403**.
+
+### Stay logged in: refresh and log out
+
+When the access token expires (401), swap the **refresh token** for a new
+pair. Each refresh token works **once**: always keep the new one.
+
+```bash
+curl -X POST http://localhost:5000/api/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"q3V..."}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"Zx9...","expiresIn":900}}
+
+# Log out: ends this login (no access token needed). Always 204.
+curl -X POST http://localhost:5000/api/auth/logout \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"Zx9..."}'
+```
+
+| Token         | Lifetime                                               | Stored                                                                   |
+| ------------- | ------------------------------------------------------ | ------------------------------------------------------------------------ |
+| Access token  | 15 minutes                                             | By the client only. A JWT with just `sub` (user id) and `tokenVersion`   |
+| Refresh token | 7 days, renewed on each use (`REFRESH_TOKEN_TTL_DAYS`) | By the client; the database keeps only a SHA-256 hash (`refresh_tokens`) |
+
+- **Reuse is detected.** Using a refresh token a second time (for example a
+  stolen copy) is refused and ends that whole login, so the thief and the real
+  user both have to log in again. The user's other devices stay logged in.
+- **The user is checked on every request.** The auth middleware loads the
+  user from the database, so a role change applies at once, and a
+  deactivated user, or a token issued before their access was revoked, gets
+  **401**.
+- Passwords are hashed with **bcrypt, cost 12**. Older cost-10 hashes are
+  upgraded automatically the next time that user logs in.
+
+### Managing users (ADMIN)
+
+Only an ADMIN can create accounts and set roles. Everything is under
+`/api/users` (the old `/api/admin/users` is gone; `GET /api/users` replaces it).
+
+| Do this                   | Request                              | Body                          |
+| ------------------------- | ------------------------------------ | ----------------------------- |
+| List users                | `GET /api/users`                     |                               |
+| See one user              | `GET /api/users/:id`                 |                               |
+| Create a user             | `POST /api/users`                    | `{ "name", "email", "role" }` |
+| Change a role             | `PATCH /api/users/:id/role`          | `{ "role" }`                  |
+| Deactivate (someone left) | `PATCH /api/users/:id/deactivate`    |                               |
+| Reactivate                | `PATCH /api/users/:id/activate`      |                               |
+| Force a password reset    | `POST /api/users/:id/reset-password` |                               |
+
+`role` is `ADMIN`, `MANAGER` or `STAFF`.
+
+```bash
+curl -X POST http://localhost:5000/api/users \
+  -H "Authorization: Bearer <admin access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Ama","email":"ama@example.com","role":"STAFF"}'
+# {"data":{"user":{"id":12,...,"mustChangePassword":true},"temporaryPassword":"kP3x..."}}
+```
+
+- **Temporary passwords.** Creating a user and forcing a reset both return a
+  `temporaryPassword` **once**: give it to the person privately. With it they
+  can log in, but every request except `GET /api/auth/profile` and
+  `POST /api/auth/change-password` gets **403 `PASSWORD_CHANGE_REQUIRED`**
+  until they choose their own password.
+- **Change a role**: applies on the user's next request, no new login needed.
+- **Deactivate** takes effect **immediately**, in one transaction: the user is
+  marked inactive, their `tokenVersion` is raised (every access token they hold
+  stops working on their next request) and all their refresh tokens are
+  revoked. They cannot log in. Their sales, purchases and stock movements are
+  kept. **Reactivate** lets them log in again; old tokens stay invalid.
+- **Force a password reset**: new temporary password, the user is logged out
+  everywhere, and the old password stops working.
+- An admin cannot change their own role, deactivate themselves or reset their
+  own password this way (**409**), so there is always at least one admin.
+
+### Change your own password
+
+```bash
+curl -X POST http://localhost:5000/api/auth/change-password \
+  -H "Authorization: Bearer eyJ..." \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"kP3x...","newPassword":"my-own-password"}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"...","expiresIn":900}}
+```
+
+The new password needs 8-72 characters and must differ from the current one.
+A wrong current password is **400 `BAD_REQUEST`**. All your other sessions
+are logged out; keep the new tokens from the response.
 
 ### Record a sale
 
@@ -156,59 +251,89 @@ curl -X POST http://localhost:5000/api/sales \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
 
+### Who made each record
+
+Every sale, purchase and stock movement is recorded for the **logged-in
+user** (the one in the token). A `userId` sent in the request body is
+ignored, so nobody can record something in another person's name.
+
+| Record                                   | Saved as                     | Set from      |
+| ---------------------------------------- | ---------------------------- | ------------- |
+| Sale (`POST /api/sales`)                 | `sales.user_id`              | the token     |
+| Purchase (`POST /api/purchase`)          | `purchases.user_id`          | the token     |
+| Stock in / out (`POST /api/inventory/…`) | `inventory_movements.userId` | the token     |
+| Stock moved by a sale or purchase        | `inventory_movements.userId` | same as above |
+
+- `POST /api/purchase` takes `{ "supplierId": 1, "items": [...] }`; it no
+  longer needs a `userId`.
+- `PUT /api/purchase/:id` can only change the supplier
+  (`{ "supplierId": 2 }`). Who recorded the purchase never changes.
+- `GET /api/inventory/movements` shows who moved the stock as
+  `"user": { "id": 7, "name": "Ama" }`. Movements recorded before this
+  feature have `"user": null`.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
 
-| Method | Path                                          | Who can call it    |
-| ------ | --------------------------------------------- | ------------------ |
-| GET    | `/api/healthroutes`                           | Public             |
-| POST   | `/api/auth/register`                          | Public             |
-| POST   | `/api/auth/login`                             | Public             |
-| GET    | `/api/auth/profile`                           | Any logged-in user |
-| GET    | `/api/products`                               | Everyone           |
-| GET    | `/api/products/:id`                           | Everyone           |
-| POST   | `/api/products`                               | ADMIN, MANAGER     |
-| PUT    | `/api/products/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/products/:id`                           | ADMIN              |
-| PATCH  | `/api/products/:id/restore`                   | ADMIN              |
-| GET    | `/api/inventory`                              | Everyone           |
-| GET    | `/api/inventory/product/:productId`           | Everyone           |
-| GET    | `/api/inventory/movements`                    | Everyone           |
-| GET    | `/api/inventory/movements/product/:productId` | Everyone           |
-| POST   | `/api/inventory/stock-in`                     | ADMIN, MANAGER     |
-| POST   | `/api/inventory/stock-out`                    | ADMIN, MANAGER     |
-| GET    | `/api/suppliers`                              | Everyone           |
-| GET    | `/api/suppliers/:id`                          | Everyone           |
-| POST   | `/api/suppliers`                              | ADMIN, MANAGER     |
-| GET    | `/api/category`                               | ADMIN, MANAGER     |
-| GET    | `/api/category/:id`                           | ADMIN, MANAGER     |
-| POST   | `/api/category`                               | ADMIN, MANAGER     |
-| PUT    | `/api/category/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/category/:id`                           | ADMIN              |
-| GET    | `/api/purchase`                               | Everyone           |
-| GET    | `/api/purchase/:id`                           | Everyone           |
-| POST   | `/api/purchase`                               | ADMIN, MANAGER     |
-| PUT    | `/api/purchase/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/purchase/:id`                           | ADMIN              |
-| GET    | `/api/sales`                                  | Everyone           |
-| GET    | `/api/sales/:id`                              | Everyone           |
-| POST   | `/api/sales`                                  | Everyone           |
-| GET    | `/api/expenses`                               | ADMIN, MANAGER     |
-| GET    | `/api/expenses/:id`                           | ADMIN, MANAGER     |
-| POST   | `/api/expenses`                               | ADMIN, MANAGER     |
-| PUT    | `/api/expenses/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/expenses/:id`                           | ADMIN              |
-| GET    | `/api/reports/sales-summary`                  | ADMIN, MANAGER     |
-| GET    | `/api/reports/expense-summary`                | ADMIN, MANAGER     |
-| GET    | `/api/reports/revenue`                        | ADMIN, MANAGER     |
-| GET    | `/api/reports/profit`                         | ADMIN, MANAGER     |
-| GET    | `/api/dashboard`                              | ADMIN, MANAGER     |
-| GET    | `/api/users`                                  | ADMIN              |
-| GET    | `/api/users/:id`                              | ADMIN              |
-| GET    | `/api/admin/users`                            | ADMIN              |
+| Method | Path                                          | Who can call it                                     |
+| ------ | --------------------------------------------- | --------------------------------------------------- |
+| GET    | `/api/healthroutes`                           | Public                                              |
+| POST   | `/api/auth/login`                             | Public                                              |
+| POST   | `/api/auth/refresh`                           | Public (refresh token in body)                      |
+| POST   | `/api/auth/logout`                            | Public (refresh token in body)                      |
+| GET    | `/api/auth/profile`                           | Any logged-in user (also with a temporary password) |
+| POST   | `/api/auth/change-password`                   | Any logged-in user (also with a temporary password) |
+| GET    | `/api/products`                               | Everyone                                            |
+| GET    | `/api/products/:id`                           | Everyone                                            |
+| POST   | `/api/products`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/products/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/products/:id`                           | ADMIN                                               |
+| PATCH  | `/api/products/:id/restore`                   | ADMIN                                               |
+| GET    | `/api/inventory`                              | Everyone                                            |
+| GET    | `/api/inventory/product/:productId`           | Everyone                                            |
+| GET    | `/api/inventory/movements`                    | Everyone                                            |
+| GET    | `/api/inventory/movements/product/:productId` | Everyone                                            |
+| POST   | `/api/inventory/stock-in`                     | ADMIN, MANAGER                                      |
+| POST   | `/api/inventory/stock-out`                    | ADMIN, MANAGER                                      |
+| GET    | `/api/suppliers`                              | Everyone                                            |
+| GET    | `/api/suppliers/:id`                          | Everyone                                            |
+| POST   | `/api/suppliers`                              | ADMIN, MANAGER                                      |
+| GET    | `/api/category`                               | ADMIN, MANAGER                                      |
+| GET    | `/api/category/:id`                           | ADMIN, MANAGER                                      |
+| POST   | `/api/category`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/category/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/category/:id`                           | ADMIN                                               |
+| GET    | `/api/purchase`                               | Everyone                                            |
+| GET    | `/api/purchase/:id`                           | Everyone                                            |
+| POST   | `/api/purchase`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/purchase/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/purchase/:id`                           | ADMIN                                               |
+| GET    | `/api/sales`                                  | Everyone                                            |
+| GET    | `/api/sales/:id`                              | Everyone                                            |
+| POST   | `/api/sales`                                  | Everyone                                            |
+| GET    | `/api/expenses`                               | ADMIN, MANAGER                                      |
+| GET    | `/api/expenses/:id`                           | ADMIN, MANAGER                                      |
+| POST   | `/api/expenses`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/expenses/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/expenses/:id`                           | ADMIN                                               |
+| GET    | `/api/reports/sales-summary`                  | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/expense-summary`                | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/revenue`                        | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/profit`                         | ADMIN, MANAGER                                      |
+| GET    | `/api/dashboard`                              | ADMIN, MANAGER                                      |
+| GET    | `/api/users`                                  | ADMIN                                               |
+| POST   | `/api/users`                                  | ADMIN                                               |
+| GET    | `/api/users/:id`                              | ADMIN                                               |
+| PATCH  | `/api/users/:id/role`                         | ADMIN                                               |
+| PATCH  | `/api/users/:id/deactivate`                   | ADMIN                                               |
+| PATCH  | `/api/users/:id/activate`                     | ADMIN                                               |
+| POST   | `/api/users/:id/reset-password`               | ADMIN                                               |
 
-A test (`test/authCoverage.test.js`) checks that every route except the three
+There is no public sign-up (`/api/auth/register` was removed) and
+`/api/admin/users` was merged into `/api/users`.
+
+A test (`test/authCoverage.test.js`) checks that every route except the
 public ones needs a login. If you add a route without `authMiddleware`, the
 tests fail.
 
@@ -243,20 +368,26 @@ A failed response always has the same shape:
     "code": "VALIDATION_ERROR",
     "message": "Validation failed",
     "details": [
-      { "location": "body", "field": "selling_price", "message": "Selling price cannot be negative" }
+      {
+        "location": "body",
+        "field": "selling_price",
+        "message": "Selling price cannot be negative"
+      }
     ]
   }
 }
 ```
 
-| Status | `code`             | When                                                       |
-| ------ | ------------------ | ---------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR` | Invalid body (checked with Zod), invalid JSON or invalid id |
-| 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
-| 403    | `FORBIDDEN`        | Your role is not allowed                                   |
-| 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
-| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
-| 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
+| Status | `code`                     | When                                                                                                                         |
+| ------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`         | Invalid body (checked with Zod), invalid JSON or invalid id                                                                  |
+| 400    | `BAD_REQUEST`              | Referenced record does not exist (Prisma `P2003`); wrong current password on change-password                                 |
+| 401    | `UNAUTHORIZED`             | Missing, invalid or expired token; wrong email or password; deactivated user; revoked session; used or unknown refresh token |
+| 403    | `FORBIDDEN`                | Your role is not allowed                                                                                                     |
+| 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first                                                           |
+| 404    | `NOT_FOUND`                | Record or route does not exist (also Prisma `P2025`)                                                                         |
+| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock                                       |
+| 500    | `INTERNAL_ERROR`           | Unexpected error; the message is always generic                                                                              |
 
 `details` is `null` when there is nothing more to say. When
 `NODE_ENV=production`, a 500 never includes the stack trace or the internal
@@ -279,7 +410,8 @@ controller, so services only ever receive valid data.
 - **Bodies** must match the schema for that endpoint. Numbers sent as text
   (`"12"`) are turned into numbers, and text is trimmed.
 - **Unknown fields are dropped.** For example `isActive` on a product,
-  `role` on register and `userId` on a sale are ignored, not saved.
+  `password` or `isActive` when an admin creates a user, and `userId` on a
+  sale are ignored, not saved.
 - All problems are reported at once. Each entry in `details` says where it
   is (`params`, `query` or `body`), which field, and what is wrong.
 
@@ -293,7 +425,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(productRequests.update), // { params: idParams(), body: updateProductSchema }
-  productController.updateProduct
+  productController.updateProduct,
 );
 ```
 
@@ -308,13 +440,13 @@ no validation.
 
 Common web attacks are blocked by default (`src/middleware/security.js`):
 
-| Protection        | What it does                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| Security headers  | [helmet](https://helmetjs.github.io/): `nosniff`, no framing, HSTS, CSP, no `X-Powered-By`       |
-| CORS              | Only websites in `CORS_ORIGINS` can call the API from a browser                                  |
-| Body size         | JSON bodies over **100kb** get **413** `PAYLOAD_TOO_LARGE`                                       |
-| Login rate limit  | **5 attempts per minute per IP + email** on `POST /api/auth/login`, then **429**                 |
-| API rate limit    | **300 requests per 15 minutes per IP** for the whole API (health check excluded), then **429**   |
+| Protection       | What it does                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| Security headers | [helmet](https://helmetjs.github.io/): `nosniff`, no framing, HSTS, CSP, no `X-Powered-By`     |
+| CORS             | Only websites in `CORS_ORIGINS` can call the API from a browser                                |
+| Body size        | JSON bodies over **100kb** get **413** `PAYLOAD_TOO_LARGE`                                     |
+| Login rate limit | **5 attempts per minute per IP + email** on `POST /api/auth/login`, then **429**               |
+| API rate limit   | **300 requests per 15 minutes per IP** for the whole API (health check excluded), then **429** |
 
 A rate-limited response looks like every other error, and says when to retry:
 
@@ -327,14 +459,15 @@ RateLimit-Policy: "5-in-1min"; q=5; w=60
 
 Settings (in `.env`, checked at startup; a bad value stops the app):
 
-| Variable                     | Default  | Notes                                                                                   |
-| ---------------------------- | -------- | --------------------------------------------------------------------------------------- |
-| `CORS_ORIGINS`               | none     | Comma-separated full URLs, e.g. `https://app.example.com`. **Required in production.**  |
+| Variable                     | Default  | Notes                                                                                                                                                 |
+| ---------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CORS_ORIGINS`               | none     | Comma-separated full URLs, e.g. `https://app.example.com`. **Required in production.**                                                                |
 | `TRUST_PROXY`                | `false`  | Number of proxies in front of the app. `1` on most hosts (Render, Railway, Heroku, Fly.io). `true` is refused, because it lets clients fake their IP. |
-| `LOGIN_RATE_LIMIT_MAX`       | `5`      | Login attempts per window, per IP + email                                               |
-| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                |
-| `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                             |
-| `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                              |
+| `LOGIN_RATE_LIMIT_MAX`       | `5`      | Login attempts per window, per IP + email                                                                                                             |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                                                                              |
+| `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                                                                                           |
+| `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                                                                                            |
+| `REFRESH_TOKEN_TTL_DAYS`     | `7`      | Days a refresh token stays valid if unused (1-90)                                                                                                     |
 
 Notes:
 
@@ -351,7 +484,7 @@ Notes:
 prisma/
   schema.prisma       database tables
   migrations/         database changes, in order (generated, do not edit)
-  seed.js             adds the roles (npm run db:seed)
+  seed.js             adds the roles and the first admin (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
@@ -361,7 +494,8 @@ src/
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
-  utils/              helpers (JWT, AppError classes)
+  utils/              helpers (JWT, passwords, AppError classes)
+scripts/              smoke-auth.js: smoke test against a running server
 test/                 automated tests (*.test.js)
 ```
 
@@ -376,6 +510,25 @@ npm test
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 
+### Smoke test on a running server (e.g. staging)
+
+After deploying, check accounts and login sessions end to end on the real
+server, with an admin account:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:auth
+```
+
+As the admin it creates a throwaway user (`smoke-<time>@example.com`) and
+checks: no public sign-up, the temporary-password flow, login, the 15-minute
+token, refresh rotation, reuse detection, logout, role change, forced password
+reset, and deactivation. It prints PASS/FAIL for each check and exits with
+code 1 if any fail. It takes about a minute, because it waits out the login
+rate limit once. The throwaway user is left **deactivated** (the API has no
+delete). Run `npm run db:migrate` and `npm run db:seed` on the server first.
+
 ## Code quality
 
 - **ESLint** finds likely bugs (unused variables, `==` instead of `===`).
@@ -384,15 +537,26 @@ need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 - **Husky + lint-staged** run both on the files you commit. If ESLint finds
   an error the commit is stopped, so fix it and commit again.
 
-Run `npm run lint` before you open a pull request.
+Run `npm run lint` before you open a pull request. It fails on any warning,
+and on `console.log` in `src/` (use `console.info`, `console.warn` or
+`console.error` for real server logs).
+
+### Continuous integration (CI)
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and
+`npm test` on Node 20, 22 and 24 for every pull request and every push to
+`develop` and `main`. The results show on the pull request; merge only when
+all checks are green.
 
 ## Contributing
 
 1. Pick an issue from the [project board](https://github.com/users/M-viviane/projects/2).
 2. Branch from `develop`: `git switch develop && git pull && git switch -c fix/bt-0xx-short-name`
 3. Make the change, add or update tests, then run `npm test` and `npm run lint`.
-4. Push and open a pull request **into `develop`** (not `main`).
-5. Pull requests into `develop` do not close issues automatically, so close
+4. Push and open a pull request **into `develop`** (not `main`). Do not push
+   to `develop` directly: the pull request is where the review and CI happen.
+5. Merge after a teammate has approved it and CI is green.
+6. Pull requests into `develop` do not close issues automatically, so close
    the issue by hand after the merge.
 
 ## License

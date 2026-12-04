@@ -4,9 +4,14 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test",
+    "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "lint": "eslint ."
+    "test": "node --test",
+    "lint": "eslint . --max-warnings=0",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "prisma db seed",
+    "smoke:auth": "node scripts/smoke-auth.js"
   },
   "keywords": [],
   "author": "",

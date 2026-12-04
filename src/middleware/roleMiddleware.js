@@ -10,7 +10,7 @@ const roleMiddleware = (...allowedRoles) => {
     // Check if user's role is allowed
     if (!allowedRoles.includes(req.user.role)) {
       return next(
-        new ForbiddenError("Access denied. You do not have permission.")
+        new ForbiddenError("Access denied. You do not have permission."),
       );
     }
 

@@ -42,7 +42,6 @@ const expenseRoutes = require("./routes/expenseRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const authRoutes = require("./routes/authRoutes");
-const adminRoutes = require("./routes/adminRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
 const userRoutes = require("./routes/userRoutes");
 
@@ -63,9 +62,9 @@ app.get(
   roleMiddleware("ADMIN"),
   (req, res) => {
     res.json({
-      message: "Welcome Admin! You have access."
+      message: "Welcome Admin! You have access.",
     });
-  }
+  },
 );
 
 // ========================================
@@ -78,9 +77,9 @@ app.get(
   roleMiddleware("MANAGER"),
   (req, res) => {
     res.json({
-      message: "Welcome Manager! You have access."
+      message: "Welcome Manager! You have access.",
     });
-  }
+  },
 );
 // ========================================
 // TASK 42 — STAFF TEST ROUTE
@@ -92,9 +91,9 @@ app.get(
   roleMiddleware("STAFF"),
   (req, res) => {
     res.json({
-      message: "Welcome Staff! You have access."
+      message: "Welcome Staff! You have access.",
     });
-  }
+  },
 );
 
 // =============================================
@@ -166,12 +165,6 @@ app.use("/api/dashboard", dashboardRoutes);
 // ========================================
 
 app.use("/api/auth", authRoutes);
-
-// ========================================
-// ADMIN ROUTES
-// ========================================
-
-app.use("/api/admin", adminRoutes);
 
 // ========================================
 // ERROR HANDLING (must stay last)

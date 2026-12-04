@@ -18,9 +18,7 @@ const createProductSchema = z.object({
 
   cost_price: z.coerce.number().min(0, "Cost price cannot be negative"),
 
-  selling_price: z.coerce
-    .number()
-    .min(0, "Selling price cannot be negative"),
+  selling_price: z.coerce.number().min(0, "Selling price cannot be negative"),
 
   category_id: positiveInt("Category ID"),
 

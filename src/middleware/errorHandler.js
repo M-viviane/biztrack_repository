@@ -24,10 +24,11 @@ const toAppError = (err) => {
 
   // Prisma: unique constraint failed (e.g. duplicate SKU or email)
   if (err.code === "P2002") {
-    const fields = err.meta && err.meta.target ? [].concat(err.meta.target) : undefined;
+    const fields =
+      err.meta && err.meta.target ? [].concat(err.meta.target) : undefined;
     return new ConflictError(
       "A record with this value already exists",
-      fields ? { fields } : null
+      fields ? { fields } : null,
     );
   }
 
@@ -40,7 +41,11 @@ const toAppError = (err) => {
   // row that does not exist. Prisma's own message names tables/constraints,
   // so it is never sent to the client.
   if (err.code === "P2003") {
-    return new AppError("Referenced record does not exist.", 400, "BAD_REQUEST");
+    return new AppError(
+      "Referenced record does not exist.",
+      400,
+      "BAD_REQUEST",
+    );
   }
 
   // express.json(): the request body is not valid JSON
@@ -100,6 +105,7 @@ const errorHandler = (err, req, res, next) => {
   return res.status(500).json(body);
 };
 
-module.exports = { 
-  errorHandler, notFoundHandler 
+module.exports = {
+  errorHandler,
+  notFoundHandler,
 };

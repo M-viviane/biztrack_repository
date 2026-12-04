@@ -53,11 +53,19 @@ const send = (method, url, { ip = newClientIp(), headers = {}, body } = {}) =>
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headers,
     },
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    body:
+      body === undefined
+        ? undefined
+        : typeof body === "string"
+          ? body
+          : JSON.stringify(body),
   });
 
 const login = (ip, email) =>
-  send("POST", "/api/auth/login", { ip, body: { email, password: "wrong-password" } });
+  send("POST", "/api/auth/login", {
+    ip,
+    body: { email, password: "wrong-password" },
+  });
 
 // ---- helmet --------------------------------------------------------------------
 test("helmet sets security headers and hides X-Powered-By", async () => {
@@ -80,21 +88,31 @@ test("security headers are also on error responses", async () => {
 
 // ---- CORS ----------------------------------------------------------------------
 test("CORS allows a configured origin", async () => {
-  const res = await send("GET", "/api/healthroutes", { headers: { Origin: ALLOWED_ORIGIN } });
+  const res = await send("GET", "/api/healthroutes", {
+    headers: { Origin: ALLOWED_ORIGIN },
+  });
 
   assert.equal(res.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN);
 });
 
 test("CORS allows a configured origin written with a trailing slash in the config", async () => {
   const origin = "https://admin.biztrack.example";
-  const res = await send("GET", "/api/healthroutes", { headers: { Origin: origin } });
+  const res = await send("GET", "/api/healthroutes", {
+    headers: { Origin: origin },
+  });
 
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
 });
 
 test("CORS gives no access to an origin that is not configured", async () => {
-  for (const origin of ["https://evil.example", "http://app.biztrack.example", `${ALLOWED_ORIGIN}.evil.example`]) {
-    const res = await send("GET", "/api/healthroutes", { headers: { Origin: origin } });
+  for (const origin of [
+    "https://evil.example",
+    "http://app.biztrack.example",
+    `${ALLOWED_ORIGIN}.evil.example`,
+  ]) {
+    const res = await send("GET", "/api/healthroutes", {
+      headers: { Origin: origin },
+    });
     assert.equal(res.headers.get("access-control-allow-origin"), null, origin);
   }
 });
@@ -111,8 +129,14 @@ test("CORS preflight works for an allowed origin and not for others", async () =
 
   const allowed = await preflight(ALLOWED_ORIGIN);
   assert.equal(allowed.status, 204);
-  assert.equal(allowed.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN);
-  assert.match(allowed.headers.get("access-control-allow-headers"), /Authorization/);
+  assert.equal(
+    allowed.headers.get("access-control-allow-origin"),
+    ALLOWED_ORIGIN,
+  );
+  assert.match(
+    allowed.headers.get("access-control-allow-headers"),
+    /Authorization/,
+  );
 
   const denied = await preflight("https://evil.example");
   assert.equal(denied.headers.get("access-control-allow-origin"), null);
@@ -126,18 +150,25 @@ test("requests without an Origin header (Postman, curl, servers) still work", as
 
 // ---- JSON body limit --------------------------------------------------------------
 test("a JSON body over 100kb is refused with 413 in the usual error shape", async () => {
-  const big = JSON.stringify({ email: "a@example.com", password: "x".repeat(101 * 1024) });
-  const res = await send("POST", "/api/auth/register", { body: big });
+  const big = JSON.stringify({
+    email: "a@example.com",
+    password: "x".repeat(101 * 1024),
+  });
+  const res = await send("POST", "/api/auth/login", { body: big });
 
   assert.equal(res.status, 413);
   assert.deepEqual(await res.json(), {
-    error: { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large", details: null },
+    error: {
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Request body is too large",
+      details: null,
+    },
   });
 });
 
 test("a JSON body under 100kb is read normally", async () => {
-  const body = JSON.stringify({ name: "x".repeat(90 * 1024) });
-  const res = await send("POST", "/api/auth/register", { body });
+  const body = JSON.stringify({ email: "x".repeat(90 * 1024), password: "p" });
+  const res = await send("POST", "/api/auth/login", { body });
 
   // Parsed fine, then refused by validation (400), not by the size limit.
   assert.equal(res.status, 400);
@@ -167,7 +198,13 @@ test("the 6th login attempt for the same IP + email within a minute is 429", asy
 
 test("email case and spaces do not give extra login attempts", async () => {
   const ip = newClientIp();
-  const spellings = ["boss@example.com", "BOSS@example.com", " Boss@Example.com ", "boss@EXAMPLE.com", "boss@example.com"];
+  const spellings = [
+    "boss@example.com",
+    "BOSS@example.com",
+    " Boss@Example.com ",
+    "boss@EXAMPLE.com",
+    "boss@example.com",
+  ];
 
   for (const email of spellings) {
     assert.equal((await login(ip, email)).status, 401);
@@ -217,7 +254,10 @@ test("the whole API has its own limit per IP (429 after the limit)", async () =>
 
   const blocked = await send("GET", "/api/products", { ip });
   assert.equal(blocked.status, 429);
-  assert.equal((await blocked.json()).error.message, "Too many requests. Please try again later.");
+  assert.equal(
+    (await blocked.json()).error.message,
+    "Too many requests. Please try again later.",
+  );
 
   // Another client is not affected.
   assert.equal((await send("GET", "/api/products")).status, 401);
@@ -243,7 +283,8 @@ test("trust proxy is taken from TRUST_PROXY", () => {
 });
 
 test("TRUST_PROXY values are parsed safely", () => {
-  const parse = (TRUST_PROXY) => loadSecurityConfig({ TRUST_PROXY }).TRUST_PROXY;
+  const parse = (TRUST_PROXY) =>
+    loadSecurityConfig({ TRUST_PROXY }).TRUST_PROXY;
 
   assert.equal(parse(undefined), false);
   assert.equal(parse("false"), false);
@@ -257,15 +298,17 @@ test("TRUST_PROXY values are parsed safely", () => {
 test("CORS_ORIGINS must be full URLs and is required in production", () => {
   assert.throws(
     () => loadSecurityConfig({ CORS_ORIGINS: "app.example.com" }),
-    /must be a full URL/
+    /must be a full URL/,
   );
   assert.throws(
     () => loadSecurityConfig({ NODE_ENV: "production" }),
-    /CORS_ORIGINS is required in production/
+    /CORS_ORIGINS is required in production/,
   );
   assert.deepEqual(
-    loadSecurityConfig({ CORS_ORIGINS: " https://a.example/ ,https://b.example" }).CORS_ORIGINS,
-    ["https://a.example", "https://b.example"]
+    loadSecurityConfig({
+      CORS_ORIGINS: " https://a.example/ ,https://b.example",
+    }).CORS_ORIGINS,
+    ["https://a.example", "https://b.example"],
   );
 });
 

@@ -20,7 +20,7 @@ const trustProxy = z
   .default("false")
   .refine((value) => value.toLowerCase() !== "true", {
     message:
-      'TRUST_PROXY=true lets clients fake their IP; use the number of proxies (e.g. 1) instead',
+      "TRUST_PROXY=true lets clients fake their IP; use the number of proxies (e.g. 1) instead",
   })
   .transform((value) => {
     if (value === "" || value.toLowerCase() === "false") return false;
@@ -28,7 +28,8 @@ const trustProxy = z
     return value;
   });
 
-const positiveInt = (fallback) => z.coerce.number().int().positive().default(fallback);
+const positiveInt = (fallback) =>
+  z.coerce.number().int().positive().default(fallback);
 
 const schema = z
   .object({
@@ -43,15 +44,15 @@ const schema = z
         value
           .split(",")
           .map((origin) => origin.trim().replace(/\/+$/, "")) // no trailing slash
-          .filter(Boolean)
+          .filter(Boolean),
       )
       .pipe(
         z.array(
           z.url({
             message:
               "each CORS_ORIGINS entry must be a full URL, e.g. https://app.example.com",
-          })
-        )
+          }),
+        ),
       ),
 
     TRUST_PROXY: trustProxy,
@@ -63,13 +64,18 @@ const schema = z
     // Whole API: max requests per IP in the window.
     API_RATE_LIMIT_MAX: positiveInt(300),
     API_RATE_LIMIT_WINDOW_MS: positiveInt(15 * 60 * 1000), // 15 minutes
+
+    // How long a refresh token stays valid if it is not used (days).
+    // Each refresh gives a new token with a fresh lifetime.
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
   })
   .refine(
-    (config) => config.NODE_ENV !== "production" || config.CORS_ORIGINS.length > 0,
+    (config) =>
+      config.NODE_ENV !== "production" || config.CORS_ORIGINS.length > 0,
     {
       path: ["CORS_ORIGINS"],
       message: "CORS_ORIGINS is required in production",
-    }
+    },
   );
 
 // Exported so tests can check other values without reloading the module.

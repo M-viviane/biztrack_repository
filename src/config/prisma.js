@@ -1,4 +1,4 @@
-require("dotenv").config();//importing env
+require("dotenv").config(); //importing env
 
 const { PrismaClient } = require("@prisma/client");
 const { PrismaPg } = require("@prisma/adapter-pg");

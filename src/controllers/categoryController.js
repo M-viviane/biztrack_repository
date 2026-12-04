@@ -27,7 +27,7 @@ const getCategoryById = async (req, res) => {
 const updateCategory = async (req, res) => {
   const category = await categoryService.updateCategory(
     req.params.id,
-    req.body
+    req.body,
   );
 
   res.status(200).json({ data: category });

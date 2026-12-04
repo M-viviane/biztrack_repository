@@ -9,10 +9,9 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma ---------------------------------------------------------
 // Default answers for any model; tests override single methods in `overrides`.
@@ -43,7 +42,7 @@ const model = (name) =>
         if (overrides[key]) return overrides[key](args);
         return defaultAnswer(String(method));
       },
-    }
+    },
   );
 
 const fakePrisma = new Proxy(
@@ -54,9 +53,11 @@ const fakePrisma = new Proxy(
       // Like the real client: models are lowerCamelCase (prisma.inventory),
       // so prisma.Inventory does not exist.
       if (typeof name !== "string" || /^[A-Z]/.test(name)) return undefined;
+      // The auth middleware's user lookup is answered by the session helper.
+      if (name === "users") return withSessionUsers(model(name));
       return model(name);
     },
-  }
+  },
 );
 
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
@@ -89,7 +90,7 @@ beforeEach(() => {
   overrides = {};
 });
 
-const token = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
+const token = (role) => tokenFor(role);
 
 const request = async (method, url, { role = "ADMIN", body } = {}) => {
   const headers = { "Content-Type": "application/json" };
@@ -145,7 +146,6 @@ const GET_ROUTES = [
   "/api/dashboard",
   "/api/users",
   "/api/users/1",
-  "/api/admin/users",
 ];
 
 test("every GET endpoint answers 200 with only { data }", async () => {
@@ -176,24 +176,61 @@ test("a non-numeric id is a 400 VALIDATION_ERROR on every :id route", async () =
 
 test("invalid request bodies are a 400 VALIDATION_ERROR with field details", async () => {
   const cases = [
-    ["POST", "/api/auth/register", { email: "not-an-email" }, ["name", "email", "password"]],
+    [
+      "POST",
+      "/api/users",
+      { email: "not-an-email", role: "OWNER" },
+      ["name", "email", "role"],
+    ],
+    ["PATCH", "/api/users/2/role", { role: "admin" }, ["role"]],
+    [
+      "POST",
+      "/api/auth/change-password",
+      { currentPassword: "same-password", newPassword: "same-password" },
+      ["newPassword"],
+    ],
     ["POST", "/api/auth/login", {}, ["email", "password"]],
     ["POST", "/api/suppliers", { name: "" }, ["name"]],
-    ["POST", "/api/expenses", { title: "Rent", category: "FOOD", amount: -5 }, ["category", "amount"]],
+    [
+      "POST",
+      "/api/expenses",
+      { title: "Rent", category: "FOOD", amount: -5 },
+      ["category", "amount"],
+    ],
     ["PUT", "/api/expenses/1", { amount: 0 }, ["amount"]],
-    ["POST", "/api/inventory/stock-in", { productId: 1, quantity: 0 }, ["quantity"]],
+    [
+      "POST",
+      "/api/inventory/stock-in",
+      { productId: 1, quantity: 0 },
+      ["quantity"],
+    ],
     ["POST", "/api/inventory/stock-out", { quantity: 2 }, ["productId"]],
     ["POST", "/api/sales", { items: [] }, ["items"]],
-    ["POST", "/api/purchase", { supplierId: 1, userId: 1, items: [{ productId: 1, quantity: 1, unitCost: -1 }] }, ["items.0.unitCost"]],
-    ["PUT", "/api/purchase/1", { supplierId: 1 }, ["userId"]],
+    [
+      "POST",
+      "/api/purchase",
+      {
+        supplierId: 1,
+        userId: 1,
+        items: [{ productId: 1, quantity: 1, unitCost: -1 }],
+      },
+      ["items.0.unitCost"],
+    ],
+    ["PUT", "/api/purchase/1", { userId: 2 }, ["supplierId"]],
   ];
 
   for (const [method, url, body, fields] of cases) {
-    const res = await request(method, url, { body, role: url.startsWith("/api/auth") ? null : "ADMIN" });
+    const res = await request(method, url, {
+      body,
+      role: url === "/api/auth/login" ? null : "ADMIN",
+    });
     assertError(res, 400, "VALIDATION_ERROR");
     const got = res.body.error.details.map((d) => d.field);
     for (const field of fields) {
-      assert.ok(got.includes(field), `${method} ${url}: expected ${field} in ${got}`);
+      assert.ok(
+        got.includes(field),
+        `${method} ${url}: expected ${field} in ${got}`,
+      );
     }
   }
 });
@@ -211,30 +248,19 @@ test("login with a wrong email is 401 UNAUTHORIZED", async () => {
   assert.equal(res.body.error.message, "Invalid email or password");
 });
 
-test("registering an email that exists is 409 CONFLICT", async () => {
-  overrides["users.findUnique"] = async () => ({ id: 1 });
-
-  const res = await request("POST", "/api/auth/register", {
-    role: null,
-    body: { name: "Ama", email: "ama@example.com", password: "a-good-password" },
-  });
-
-  assertError(res, 409, "CONFLICT");
-});
-
-test("a duplicate email race (Prisma P2002) is still 409 CONFLICT", async () => {
-  overrides["users.findUnique"] = async () => null;
+test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT", async () => {
   overrides["roles.findFirst"] = async () => ({ id: 3, name: "STAFF" });
   overrides["users.create"] = async () => {
-    const error = new Error("Unique constraint failed on the fields: (`email`)");
+    const error = new Error(
+      "Unique constraint failed on the fields: (`email`)",
+    );
     error.code = "P2002";
     error.meta = { target: ["email"] };
     throw error;
   };
 
-  const res = await request("POST", "/api/auth/register", {
-    role: null,
-    body: { name: "Ama", email: "ama@example.com", password: "a-good-password" },
+  const res = await request("POST", "/api/users", {
+    body: { name: "Ama", email: "ama@example.com", role: "STAFF" },
   });
 
   assertError(res, 409, "CONFLICT");
@@ -243,7 +269,14 @@ test("a duplicate email race (Prisma P2002) is still 409 CONFLICT", async () => 
 
 // ---- 404: missing records ------------------------------------------------
 test("missing records are 404 NOT_FOUND", async () => {
-  for (const model of ["suppliers", "purchases", "sales", "expense", "inventory", "users"]) {
+  for (const model of [
+    "suppliers",
+    "purchases",
+    "sales",
+    "expense",
+    "inventory",
+    "users",
+  ]) {
     overrides[`${model}.findUnique`] = async () => null;
   }
 
@@ -273,8 +306,15 @@ test("selling a product that does not exist is 404 NOT_FOUND", async () => {
 
 // ---- 409: business rules -------------------------------------------------
 test("selling more than the stock is 409 CONFLICT", async () => {
-  overrides["product.findUnique"] = async () => ({ id: 1, isActive: true, selling_price: 500 });
-  overrides["inventory.findUnique"] = async () => ({ productId: 1, quantity: 2 });
+  overrides["product.findUnique"] = async () => ({
+    id: 1,
+    isActive: true,
+    selling_price: 500,
+  });
+  overrides["inventory.findUnique"] = async () => ({
+    productId: 1,
+    quantity: 2,
+  });
 
   const res = await request("POST", "/api/sales", {
     role: "STAFF",
@@ -306,7 +346,11 @@ test("creating a purchase succeeds (stock is increased through tx.inventory)", a
   };
 
   const res = await request("POST", "/api/purchase", {
-    body: { supplierId: 1, userId: 1, items: [{ productId: 1, quantity: 5, unitCost: 100 }] },
+    body: {
+      supplierId: 1,
+      userId: 1,
+      items: [{ productId: 1, quantity: 5, unitCost: 100 }],
+    },
   });
 
   assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -319,7 +363,7 @@ test("a crash in any service is a generic 500 in production", async () => {
   const originalNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
   overrides["sales.findMany"] = async () => {
-    throw new Error("relation \"sales\" does not exist");
+    throw new Error('relation "sales" does not exist');
   };
 
   try {
@@ -327,7 +371,11 @@ test("a crash in any service is a generic 500 in production", async () => {
 
     assert.equal(res.status, 500);
     assert.deepEqual(res.body, {
-      error: { code: "INTERNAL_ERROR", message: "Something went wrong", details: null },
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Something went wrong",
+        details: null,
+      },
     });
   } finally {
     process.env.NODE_ENV = originalNodeEnv;

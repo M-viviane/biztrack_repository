@@ -16,7 +16,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
-  categoryController.getCategories
+  categoryController.getCategories,
 );
 
 // GET ONE CATEGORY
@@ -25,7 +25,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(categoryRequests.byId),
-  categoryController.getCategoryById
+  categoryController.getCategoryById,
 );
 
 // CREATE CATEGORY
@@ -34,7 +34,7 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(categoryRequests.create),
-  categoryController.createCategory
+  categoryController.createCategory,
 );
 
 // UPDATE CATEGORY
@@ -43,7 +43,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(categoryRequests.update),
-  categoryController.updateCategory
+  categoryController.updateCategory,
 );
 
 // DELETE CATEGORY (soft delete: it is retired, not removed)
@@ -52,7 +52,7 @@ router.delete(
   authMiddleware,
   roleMiddleware("ADMIN"),
   validate(categoryRequests.byId),
-  categoryController.deleteCategory
+  categoryController.deleteCategory,
 );
 
 module.exports = router;

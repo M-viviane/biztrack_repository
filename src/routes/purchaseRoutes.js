@@ -15,14 +15,14 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(purchaseRequests.create),
-  purchaseController.createPurchase
+  purchaseController.createPurchase,
 );
 
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  purchaseController.getPurchases
+  purchaseController.getPurchases,
 );
 
 router.get(
@@ -30,7 +30,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(purchaseRequests.byId),
-  purchaseController.getPurchaseById
+  purchaseController.getPurchaseById,
 );
 
 router.put(
@@ -38,7 +38,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(purchaseRequests.update),
-  purchaseController.updatePurchase
+  purchaseController.updatePurchase,
 );
 
 router.delete(
@@ -46,7 +46,7 @@ router.delete(
   authMiddleware,
   roleMiddleware("ADMIN"),
   validate(purchaseRequests.byId),
-  purchaseController.deletePurchase
+  purchaseController.deletePurchase,
 );
 
 module.exports = router;
