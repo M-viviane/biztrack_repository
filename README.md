@@ -125,6 +125,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run db:seed`        | Add the roles and the first admin (see step 6)                     |
 | `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 | `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
+| `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
 
 ## Using the API
 
@@ -262,17 +263,24 @@ receipts. Why: [ADR 0001](docs/adr/0001-money-as-decimal.md).
 is not set is `null`.
 
 ```json
-{ "data": { "id": 1, "name": "Soap", "cost_price": "300.00", "selling_price": "500.00" } }
+{
+  "data": {
+    "id": 1,
+    "name": "Soap",
+    "cost_price": "300.00",
+    "selling_price": "500.00"
+  }
+}
 ```
 
-| Where                     | Money fields                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| Products                  | `cost_price`, `selling_price`                                                |
-| Sales                     | `total_amount`; each of `sale_items`: `unit_price`, `total_price`            |
-| Purchases                 | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost`          |
-| Expenses                  | `amount`                                                                     |
-| `GET /api/reports/…`      | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`            |
-| `GET /api/dashboard`      | `totalRevenue`, `totalExpenses`, `profit`                                    |
+| Where                | Money fields                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| Products             | `cost_price`, `selling_price`                                       |
+| Sales                | `total_amount`; each of `sale_items`: `unit_price`, `total_price`   |
+| Purchases            | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost` |
+| Expenses             | `amount`                                                            |
+| `GET /api/reports/…` | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`   |
+| `GET /api/dashboard` | `totalRevenue`, `totalExpenses`, `profit`                           |
 
 Show these strings as they are, or parse them with a decimal library.
 Do not turn them into JavaScript numbers to add them up.
@@ -280,12 +288,12 @@ Do not turn them into JavaScript numbers to add them up.
 **Sending money** (`cost_price`, `selling_price`, `unitCost`, `amount`):
 a number (`19.99`) or a string (`"19.99"`).
 
-| Rule                                              | Example refused (400 `VALIDATION_ERROR`) |
-| ------------------------------------------------- | ---------------------------------------- |
-| At most 2 decimals (refused, never rounded)       | `1.005`                                  |
-| At most 10 digits before the point                | `12345678901`                            |
-| Not negative; an expense `amount` must be > 0     | `-1`, expense `0`                        |
-| Plain digits only                                 | `"1e3"`, `"1,50"`, `"abc"`, `true`       |
+| Rule                                          | Example refused (400 `VALIDATION_ERROR`) |
+| --------------------------------------------- | ---------------------------------------- |
+| At most 2 decimals (refused, never rounded)   | `1.005`                                  |
+| At most 10 digits before the point            | `12345678901`                            |
+| Not negative; an expense `amount` must be > 0 | `-1`, expense `0`                        |
+| Plain digits only                             | `"1e3"`, `"1,50"`, `"abc"`, `true`       |
 
 RWF has no cents in daily use, so whole numbers (`1500`) are fine; they are
 returned as `"1500.00"`.
@@ -303,18 +311,76 @@ Use `src/utils/money.js` (`toMoney`, `lineTotal`, `sumMoney`,
 `money()` from `src/validators/common.js`. Any `Decimal` in a response is
 formatted for you by the app's JSON replacer.
 
+### Database rules
+
+The database itself refuses bad data, even if something gets past the API.
+Why and how: [ADR 0002](docs/adr/0002-consistent-constrained-schema.md).
+
+| Rule                                                               | Answer if broken                          |
+| ------------------------------------------------------------------ | ----------------------------------------- |
+| Names (categories, products, suppliers, roles, users) are required | 400 from Zod                              |
+| Sale and purchase lines need a product and a quantity > 0          | 400 from Zod                              |
+| Stock never goes below 0                                           | 409 `Insufficient stock…`                 |
+| Prices, costs and totals are never negative; expenses are > 0      | 400 from Zod                              |
+| A category name is used once (ignoring case, retired ones too)     | 409 `A category named "…" already exists` |
+
+Zod and the services check these first. If a request still breaks one
+(for example two sales of the last item at the same moment), the database
+CHECK constraint stops it and the API answers **409 `CONFLICT`**, with the
+constraint in `details`:
+
+```json
+{
+  "error": {
+    "code": "CONFLICT",
+    "message": "Insufficient stock: stock cannot go below 0",
+    "details": { "constraint": "inventory_quantity_check" }
+  }
+}
+```
+
+Dates are filled in by the database: every record's `created_at` (and a
+sale's `sale_date`, a purchase's `purchase_date`) defaults to the moment it
+is saved, and `updatedAt` / `updated_at` change on every edit. All are
+ISO 8601 strings with a time zone. Suppliers now have a `created_at` too.
+
+> **Breaking change:** a purchase returns `purchase_date` instead of the
+> misspelt `purchase_datee`. All other response keys are unchanged.
+
+Old sales and purchases recorded before attribution may still have no
+`user_id` or `supplier_id` (`users` / `suppliers` is `null`). New ones
+always have both.
+
+**For developers:**
+
+- Models are PascalCase and tables snake_case:
+  `prisma.category`, `prisma.product`, `prisma.purchase`,
+  `prisma.purchaseItem`, `prisma.sale`, `prisma.saleItem`,
+  `prisma.supplier`, `prisma.role`, `prisma.user`, `prisma.inventory`,
+  `prisma.inventoryMovement`, `prisma.expense`, `prisma.refreshToken`.
+  Field and relation names (`isActive`, `purchase_items`, `suppliers`) are
+  the API's keys and map to snake_case columns with `@map`.
+- Do not set `created_at`, `sale_date`, `purchase_date` or `updatedAt` in
+  code; the database and Prisma do it.
+- CHECK constraints are not in `schema.prisma` (Prisma cannot describe
+  them); they are in the migration. A new one also needs a message in
+  `CHECK_MESSAGES` (`src/middleware/errorHandler.js`) and a line in
+  `test/schema.test.js`.
+- A migration that renames a column must be written by hand: Prisma would
+  drop the column and re-create it, losing the data.
+
 ### Who made each record
 
 Every sale, purchase and stock movement is recorded for the **logged-in
 user** (the one in the token). A `userId` sent in the request body is
 ignored, so nobody can record something in another person's name.
 
-| Record                                   | Saved as                     | Set from      |
-| ---------------------------------------- | ---------------------------- | ------------- |
-| Sale (`POST /api/sales`)                 | `sales.user_id`              | the token     |
-| Purchase (`POST /api/purchase`)          | `purchases.user_id`          | the token     |
-| Stock in / out (`POST /api/inventory/…`) | `inventory_movements.userId` | the token     |
-| Stock moved by a sale or purchase        | `inventory_movements.userId` | same as above |
+| Record                                   | Saved as                      | Set from      |
+| ---------------------------------------- | ----------------------------- | ------------- |
+| Sale (`POST /api/sales`)                 | `sales.user_id`               | the token     |
+| Purchase (`POST /api/purchase`)          | `purchases.user_id`           | the token     |
+| Stock in / out (`POST /api/inventory/…`) | `inventory_movements.user_id` | the token     |
+| Stock moved by a sale or purchase        | `inventory_movements.user_id` | same as above |
 
 - `POST /api/purchase` takes `{ "supplierId": 1, "items": [...] }`; it no
   longer needs a `userId`.
@@ -403,6 +469,9 @@ so past sales and purchases still point to it.
 Categories work the same way: `DELETE /api/category/:id` retires one
 (`isActive = false`) and keeps the row. A retired category answers **404**
 to `GET`, `PUT` and `DELETE`. Category responses list only active products.
+Category names are unique, ignoring case, across active **and** retired
+categories, so a retired category's name cannot be reused (**409**, which
+says it belongs to a retired category).
 
 ### Responses and errors
 
@@ -438,7 +507,7 @@ A failed response always has the same shape:
 | 403    | `FORBIDDEN`                | Your role is not allowed                                                                                                     |
 | 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first                                                           |
 | 404    | `NOT_FOUND`                | Record or route does not exist (also Prisma `P2025`)                                                                         |
-| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock                                       |
+| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email, SKU or category name), retired product, not enough stock, a database CHECK rule |
 | 500    | `INTERNAL_ERROR`           | Unexpected error; the message is always generic                                                                              |
 
 `details` is `null` when there is nothing more to say. When
@@ -534,8 +603,8 @@ Notes:
 
 ```
 prisma/
-  schema.prisma       database tables
-  migrations/         database changes, in order (generated, do not edit)
+  schema.prisma       database tables (PascalCase models, snake_case tables)
+  migrations/         database changes, in order (never edit one that has been applied)
   seed.js             adds the roles and the first admin (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
@@ -547,7 +616,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js: smoke tests against a running server
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js: smoke tests against a running server
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -608,6 +677,36 @@ nothing was changed. The message lists each row (for example
 2. Tell Prisma the failed attempt changed nothing:
    `npx prisma migrate resolve --rolled-back 20261207100000_money_decimal_12_2`
 3. Run `npm run db:migrate` again.
+
+To check the database rules (after the `consistent_schema` migration), with
+the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:schema
+```
+
+It creates a throwaway category and checks it got a `created_at`, that the
+same name in capitals is refused (409), and that every supplier, user and
+sale has its dates. It records a purchase (needs one existing supplier,
+otherwise skipped) and checks it comes back with `purchase_date`, and that
+taking out more stock than there is gets 409. It creates and edits an
+expense to check `updatedAt` moves. Afterwards it deletes the purchase and
+the expense, and retires the product and category.
+
+**If the schema migration stops** with `Schema migration stopped, these
+rows break the new rules: …` (Prisma error `P3018`), nothing was changed.
+The message lists each row, for example `product 39 name is empty` or
+`Inventory 7 quantity is -2`. To recover:
+
+1. Fix those rows by hand (give the product a name, correct the stock, …).
+2. `npx prisma migrate resolve --rolled-back 20261207120000_consistent_schema`
+3. Run `npm run db:migrate` again.
+
+Duplicate category names do not stop it: the extras are renamed
+`<name> (duplicate #<id>)` and listed in a notice. Rename them afterwards if
+you like.
 
 ## Code quality
 

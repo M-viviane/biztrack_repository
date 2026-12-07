@@ -76,19 +76,18 @@ const createSale = async ({ userId, items }) => {
     assertMoneyInRange(totalAmount, "Sale total");
 
     // Create sale
-    const sale = await tx.sales.create({
+    const sale = await tx.sale.create({
       data: {
         user_id: sellerId,
         total_amount: totalAmount,
-        sale_date: new Date(),
-        created_at: new Date(),
+        // sale_date and created_at default to now() in the database.
       },
     });
 
     // Create sale items and decrease stock
     for (const { productId, quantity, unitPrice, subtotal } of lines) {
       // Create sale item
-      await tx.sale_items.create({
+      await tx.saleItem.create({
         data: {
           sale_id: sale.id,
           product_id: productId,
@@ -98,7 +97,10 @@ const createSale = async ({ userId, items }) => {
         },
       });
 
-      // Decrease inventory
+      // Decrease inventory (updatedAt is set by Prisma: @updatedAt).
+      // If a parallel sale took the stock since the check above, the
+      // database refuses to go below 0 (CHECK) and the whole sale is
+      // undone; errorHandler answers 409.
       await tx.inventory.update({
         where: {
           productId,
@@ -107,7 +109,6 @@ const createSale = async ({ userId, items }) => {
           quantity: {
             decrement: quantity,
           },
-          updatedAt: new Date(),
         },
       });
 
@@ -133,7 +134,7 @@ const createSale = async ({ userId, items }) => {
 // GET ALL SALES
 // =========================
 const getSales = async () => {
-  return await prisma.sales.findMany({
+  return await prisma.sale.findMany({
     include: {
       sale_items: {
         include: {
@@ -151,7 +152,7 @@ const getSales = async () => {
 // GET SALE BY ID
 // =========================
 const getSaleById = async (id) => {
-  const sale = await prisma.sales.findUnique({
+  const sale = await prisma.sale.findUnique({
     where: {
       id: Number(id),
     },

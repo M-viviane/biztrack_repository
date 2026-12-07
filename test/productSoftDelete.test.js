@@ -95,11 +95,11 @@ const fakeMovementModel = {
 
 const fakeModels = {
   product: fakeProductModel,
-  categories: fakeCategoryModel,
+  category: fakeCategoryModel,
   inventory: fakeInventoryModel,
   inventoryMovement: fakeMovementModel,
-  sales: fakeSalesModel,
-  sale_items: fakeSaleItemsModel,
+  sale: fakeSalesModel,
+  saleItem: fakeSaleItemsModel,
 };
 
 const fakePrisma = {

@@ -32,7 +32,7 @@ const toPublicUser = ({
 // ===============================
 
 const loginUser = async ({ email, password }) => {
-  const user = await prisma.users.findUnique({
+  const user = await prisma.user.findUnique({
     where: {
       email: normalizeEmail(email),
     },
@@ -58,7 +58,7 @@ const loginUser = async ({ email, password }) => {
 
   // Upgrade an old, weaker hash now that we know the password.
   if (bcrypt.getRounds(user.password) < BCRYPT_COST) {
-    await prisma.users.update({
+    await prisma.user.update({
       where: { id: user.id },
       data: { password: await hashPassword(password) },
     });
@@ -81,7 +81,7 @@ const loginUser = async ({ email, password }) => {
 // Every other session of this user is ended (tokenVersion + 1, refresh
 // tokens revoked); this device gets a fresh pair of tokens.
 const changePassword = async ({ userId, currentPassword, newPassword }) => {
-  const user = await prisma.users.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findUnique({ where: { id: userId } });
 
   if (
     !user ||
@@ -97,7 +97,7 @@ const changePassword = async ({ userId, currentPassword, newPassword }) => {
   const newHash = await hashPassword(newPassword);
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.users.update({
+    const row = await tx.user.update({
       where: { id: userId },
       data: {
         password: newHash,

@@ -51,25 +51,25 @@ const fakeModels = {
       return [];
     },
   },
-  sales: { create: record("sales") },
-  sale_items: { create: record("sale_items") },
-  suppliers: { findUnique: async ({ where }) => ({ id: where.id }) },
+  sale: { create: record("sale") },
+  saleItem: { create: record("saleItem") },
+  supplier: { findUnique: async ({ where }) => ({ id: where.id }) },
   // The services' own "does this user exist" check; the auth middleware's
   // lookup is answered by the session helper (see tokenFor below).
-  users: withSessionUsers({
+  user: withSessionUsers({
     findUnique: async ({ where }) =>
       [1, 7, 8].includes(where.id) ? { id: where.id } : null,
   }),
-  purchases: {
-    create: record("purchases"),
+  purchase: {
+    create: record("purchase"),
     findUnique: async ({ where }) => ({
       id: where.id,
       supplier_id: 1,
       user_id: MANAGER.id,
     }),
-    update: record("purchases.update"),
+    update: record("purchase.update"),
   },
-  purchase_items: { create: record("purchase_items") },
+  purchaseItem: { create: record("purchaseItem") },
 };
 
 const fakePrisma = {
@@ -137,7 +137,7 @@ test("a STAFF user posting another user's id still records their own id (sale)",
   });
 
   assert.equal(res.status, 201);
-  assert.equal(writesTo("sales")[0].user_id, STAFF.id);
+  assert.equal(writesTo("sale")[0].user_id, STAFF.id);
   assert.equal(res.body.data.user_id, STAFF.id);
 });
 
@@ -161,7 +161,7 @@ test("a MANAGER posting another user's id still records their own id (purchase)"
   });
 
   assert.equal(res.status, 201);
-  assert.equal(writesTo("purchases")[0].user_id, MANAGER.id);
+  assert.equal(writesTo("purchase")[0].user_id, MANAGER.id);
 });
 
 test("the stock movement a purchase creates is recorded for the buyer", async () => {
@@ -183,7 +183,7 @@ test("a purchase no longer needs a userId in the body", async () => {
   });
 
   assert.equal(res.status, 201);
-  assert.equal(writesTo("purchases")[0].user_id, MANAGER.id);
+  assert.equal(writesTo("purchase")[0].user_id, MANAGER.id);
 });
 
 test("PUT /api/purchase/:id cannot re-assign who made the purchase", async () => {
@@ -193,7 +193,7 @@ test("PUT /api/purchase/:id cannot re-assign who made the purchase", async () =>
   });
 
   assert.equal(res.status, 200);
-  const [update] = writesTo("purchases.update");
+  const [update] = writesTo("purchase.update");
   assert.deepEqual(update, { supplier_id: 3 }); // no user_id at all
 });
 
@@ -278,5 +278,5 @@ test("a token for a user that no longer exists cannot record a purchase (401)", 
 
   assert.equal(res.status, 401);
   assert.match(res.body.error.message, /no longer exists/);
-  assert.equal(writesTo("purchases").length, 0);
+  assert.equal(writesTo("purchase").length, 0);
 });

@@ -12,7 +12,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "prisma db seed",
     "smoke:auth": "node scripts/smoke-auth.js",
-    "smoke:money": "node scripts/smoke-money.js"
+    "smoke:money": "node scripts/smoke-money.js",
+    "smoke:schema": "node scripts/smoke-schema.js"
   },
   "keywords": [],
   "author": "",

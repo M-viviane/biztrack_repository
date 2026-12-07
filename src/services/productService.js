@@ -12,7 +12,7 @@ const checkCategoryIsUsable = async (categoryId) => {
     return;
   }
 
-  const category = await prisma.categories.findUnique({
+  const category = await prisma.category.findUnique({
     where: { id: Number(categoryId) },
   });
 

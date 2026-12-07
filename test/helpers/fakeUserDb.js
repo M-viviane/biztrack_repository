@@ -50,7 +50,7 @@ const createFakeUserDb = () => {
   };
 
   const models = {
-    users: {
+    user: {
       findUnique: async ({ where, select, include }) => {
         const row = state.users.find((u) => matches(u, where));
         return row ? shapeUser(row, { select, include }) : null;
@@ -80,8 +80,8 @@ const createFakeUserDb = () => {
         return shapeUser(row, { select });
       },
     },
-    roles: {
-      findFirst: async ({ where }) =>
+    role: {
+      findUnique: async ({ where }) =>
         state.roles.find((r) => matches(r, where)) ?? null,
     },
     refreshToken: {

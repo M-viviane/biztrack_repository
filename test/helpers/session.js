@@ -5,7 +5,7 @@
 // helper keeps a small list of users and answers that one lookup.
 //
 //   const { tokenFor, withSessionUsers } = require("./helpers/session");
-//   fakePrisma.users = withSessionUsers(fakePrisma.users);
+//   fakePrisma.user = withSessionUsers(fakePrisma.user);
 //   headers.Authorization = `Bearer ${tokenFor("ADMIN")}`;
 
 // Only loads the token code, never Prisma: safe to require before or

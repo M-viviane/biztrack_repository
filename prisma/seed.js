@@ -28,7 +28,7 @@ const ROLES = [
 
 const seedRoles = async (prisma, log = console.info) => {
   for (const role of ROLES) {
-    const existing = await prisma.roles.findFirst({
+    const existing = await prisma.role.findUnique({
       where: { name: role.name },
     });
 
@@ -37,9 +37,8 @@ const seedRoles = async (prisma, log = console.info) => {
       continue;
     }
 
-    await prisma.roles.create({
-      data: { ...role, created_at: new Date() },
-    });
+    // created_at defaults to now() in the database.
+    await prisma.role.create({ data: role });
     log(`Created role ${role.name}`);
   }
 };
@@ -82,9 +81,9 @@ const seedFirstAdmin = async (
     SEED_ADMIN_NAME: name,
   } = parsed.data;
 
-  const adminRole = await prisma.roles.findFirst({ where: { name: "ADMIN" } });
+  const adminRole = await prisma.role.findUnique({ where: { name: "ADMIN" } });
 
-  const existingAdmin = await prisma.users.findFirst({
+  const existingAdmin = await prisma.user.findFirst({
     where: { role_id: adminRole.id },
   });
   if (existingAdmin) {
@@ -92,13 +91,13 @@ const seedFirstAdmin = async (
     return "skipped-admin-exists";
   }
 
-  const sameEmail = await prisma.users.findUnique({ where: { email } });
+  const sameEmail = await prisma.user.findUnique({ where: { email } });
   if (sameEmail) {
     log(`First admin: ${email} is already used by another account, skipped`);
     return "skipped-email-taken";
   }
 
-  await prisma.users.create({
+  await prisma.user.create({
     data: {
       name,
       email,

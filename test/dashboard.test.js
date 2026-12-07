@@ -44,7 +44,7 @@ const fakePrisma = {
         .map((item) => ({ quantity: item.quantity }));
     },
   },
-  sales: {
+  sale: {
     count: async () => 0,
     aggregate: async () => ({ _sum: { total_amount: 0 } }),
   },

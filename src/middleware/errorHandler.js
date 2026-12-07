@@ -15,6 +15,31 @@ const {
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
+// CHECK constraints from the migrations (20261207120000_consistent_schema).
+// The validators and services check the same rules first, so these only
+// fire when something slips past them, e.g. two sales taking the last item
+// at the same moment.
+const CHECK_MESSAGES = {
+  inventory_quantity_check: "Insufficient stock: stock cannot go below 0",
+  inventory_movements_quantity_check: "Quantity must be greater than 0",
+  purchase_items_quantity_check: "Quantity must be greater than 0",
+  sale_items_quantity_check: "Quantity must be greater than 0",
+  expenses_amount_check: "Expense amount must be greater than 0",
+};
+const DEFAULT_CHECK_MESSAGE = "Amounts cannot be negative";
+
+// Postgres 23514 (check_violation). Prisma with the pg adapter reports it as
+// P2039 with the driver's error inside meta. Returns the constraint name,
+// or null if this is not a check violation.
+const checkConstraintName = (err) => {
+  const cause = err.meta?.driverAdapterError?.cause;
+  if (cause?.originalCode !== "23514") {
+    return null;
+  }
+  const match = /check constraint "([^"]+)"/.exec(cause.originalMessage ?? "");
+  return match ? match[1] : "";
+};
+
 // Turns known library errors (Prisma, JSON body parser) into AppErrors.
 // Returns null for anything we do not recognise.
 const toAppError = (err) => {
@@ -45,6 +70,16 @@ const toAppError = (err) => {
       "Referenced record does not exist.",
       400,
       "BAD_REQUEST",
+    );
+  }
+
+  // Database CHECK constraint failed: 409, like other database rules.
+  // The constraint is named in details; Prisma's message is never sent.
+  const constraint = checkConstraintName(err);
+  if (constraint !== null) {
+    return new ConflictError(
+      CHECK_MESSAGES[constraint] ?? DEFAULT_CHECK_MESSAGE,
+      constraint ? { constraint } : null,
     );
   }
 

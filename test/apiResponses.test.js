@@ -54,7 +54,7 @@ const fakePrisma = new Proxy(
       // so prisma.Inventory does not exist.
       if (typeof name !== "string" || /^[A-Z]/.test(name)) return undefined;
       // The auth middleware's user lookup is answered by the session helper.
-      if (name === "users") return withSessionUsers(model(name));
+      if (name === "user") return withSessionUsers(model(name));
       return model(name);
     },
   },
@@ -237,7 +237,7 @@ test("invalid request bodies are a 400 VALIDATION_ERROR with field details", asy
 
 // ---- 401 / 409: auth service ---------------------------------------------
 test("login with a wrong email is 401 UNAUTHORIZED", async () => {
-  overrides["users.findUnique"] = async () => null;
+  overrides["user.findUnique"] = async () => null;
 
   const res = await request("POST", "/api/auth/login", {
     role: null,
@@ -249,8 +249,8 @@ test("login with a wrong email is 401 UNAUTHORIZED", async () => {
 });
 
 test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT", async () => {
-  overrides["roles.findFirst"] = async () => ({ id: 3, name: "STAFF" });
-  overrides["users.create"] = async () => {
+  overrides["role.findUnique"] = async () => ({ id: 3, name: "STAFF" });
+  overrides["user.create"] = async () => {
     const error = new Error(
       "Unique constraint failed on the fields: (`email`)",
     );
@@ -270,12 +270,12 @@ test("creating a user with an email that exists (Prisma P2002) is 409 CONFLICT",
 // ---- 404: missing records ------------------------------------------------
 test("missing records are 404 NOT_FOUND", async () => {
   for (const model of [
-    "suppliers",
-    "purchases",
-    "sales",
+    "supplier",
+    "purchase",
+    "sale",
     "expense",
     "inventory",
-    "users",
+    "user",
   ]) {
     overrides[`${model}.findUnique`] = async () => null;
   }
@@ -338,7 +338,7 @@ test("stock-in for a retired product is 409 CONFLICT", async () => {
 // ---- Purchases work end to end --------------------------------------------
 test("creating a purchase succeeds (stock is increased through tx.inventory)", async () => {
   overrides["product.findUnique"] = async () => ({ id: 1, isActive: true });
-  overrides["purchases.create"] = async ({ data }) => ({ id: 7, ...data });
+  overrides["purchase.create"] = async ({ data }) => ({ id: 7, ...data });
   let stockIncreased = false;
   overrides["inventory.upsert"] = async () => {
     stockIncreased = true;
@@ -363,7 +363,7 @@ test("creating a purchase succeeds (stock is increased through tx.inventory)", a
 test("a crash in any service is a generic 500 in production", async () => {
   const originalNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
-  overrides["sales.findMany"] = async () => {
+  overrides["sale.findMany"] = async () => {
     throw new Error('relation "sales" does not exist');
   };
 

@@ -25,13 +25,13 @@ require.cache[prismaPath] = {
   filename: prismaPath,
   loaded: true,
   exports: {
-    users: withSessionUsers(), // the logged-in user, for the auth middleware
+    user: withSessionUsers(), // the logged-in user, for the auth middleware
     product: {
       create: (args) => createImpl(args),
       findMany: async () => [{ id: 1, name: "Soap", isActive: true }],
       findUnique: async () => null,
     },
-    categories: {
+    category: {
       findUnique: async ({ where }) =>
         fakeCategories.find((c) => c.id === where.id) || null,
     },

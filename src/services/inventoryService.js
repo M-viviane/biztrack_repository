@@ -47,7 +47,6 @@ const stockIn = async ({ productId, quantity, reference, userId }) => {
       quantity: {
         increment: quantityNumber,
       },
-      updatedAt: new Date(),
     },
     create: {
       productId: productIdNumber,
@@ -113,7 +112,9 @@ const stockOut = async ({ productId, quantity, reference, userId }) => {
       );
     }
 
-    // Decrease stock
+    // Decrease stock. A parallel stock-out that got here first makes the
+    // database refuse to go below 0 (CHECK); errorHandler answers 409.
+    // updatedAt is set by Prisma (@updatedAt).
     const updatedInventory = await tx.inventory.update({
       where: {
         productId: productIdNumber,
@@ -122,7 +123,6 @@ const stockOut = async ({ productId, quantity, reference, userId }) => {
         quantity: {
           decrement: quantityNumber,
         },
-        updatedAt: new Date(),
       },
     });
 

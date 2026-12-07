@@ -11,7 +11,7 @@ const moneyOrZero = (value) => toMoney(value ?? 0);
 // SALES SUMMARY
 // =========================
 const getSalesSummary = async () => {
-  const sales = await prisma.sales.findMany({
+  const sales = await prisma.sale.findMany({
     select: {
       id: true,
       total_amount: true,
@@ -25,14 +25,13 @@ const getSalesSummary = async () => {
   const salesByDate = {};
 
   for (const sale of sales) {
-    const date = sale.sale_date
-      ? new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Africa/Kigali",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(sale.sale_date)
-      : "Unknown date";
+    // sale_date is NOT NULL (defaults to now()).
+    const date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Kigali",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(sale.sale_date);
 
     if (!salesByDate[date]) {
       salesByDate[date] = { date, numberOfSales: 0, amounts: [] };
@@ -108,7 +107,7 @@ const getExpenseSummary = async () => {
 // REVENUE
 // =========================
 const getRevenue = async () => {
-  const result = await prisma.sales.aggregate({
+  const result = await prisma.sale.aggregate({
     _sum: {
       total_amount: true,
     },
@@ -123,7 +122,7 @@ const getRevenue = async () => {
 // PROFIT
 // =========================
 const getProfit = async () => {
-  const revenueResult = await prisma.sales.aggregate({
+  const revenueResult = await prisma.sale.aggregate({
     _sum: {
       total_amount: true,
     },

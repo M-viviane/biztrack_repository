@@ -12,8 +12,8 @@ const fakeDb = ({ roles = [], users = [] } = {}) => {
   const matches = (row, where) =>
     Object.entries(where).every(([k, v]) => row[k] === v);
   const prisma = {
-    roles: {
-      findFirst: async ({ where }) =>
+    role: {
+      findUnique: async ({ where }) =>
         state.roles.find((r) => matches(r, where)) ?? null,
       create: async ({ data }) => {
         const row = { id: state.roles.length + 1, ...data };
@@ -21,7 +21,7 @@ const fakeDb = ({ roles = [], users = [] } = {}) => {
         return row;
       },
     },
-    users: {
+    user: {
       findFirst: async ({ where }) =>
         state.users.find((u) => matches(u, where)) ?? null,
       findUnique: async ({ where }) =>

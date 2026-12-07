@@ -57,7 +57,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     assertMoneyInRange(totalAmount, "Purchase total");
 
     // Verify that the supplier exists
-    const supplier = await tx.suppliers.findUnique({
+    const supplier = await tx.supplier.findUnique({
       where: { id: Number(supplierId) },
     });
 
@@ -66,7 +66,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     }
 
     // The logged-in user must still exist (e.g. not removed after login).
-    const user = await tx.users.findUnique({
+    const user = await tx.user.findUnique({
       where: { id: buyerId },
     });
 
@@ -75,13 +75,12 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     }
 
     // Create the purchase and include supplier and user information
-    const purchase = await tx.purchases.create({
+    const purchase = await tx.purchase.create({
       data: {
         supplier_id: Number(supplierId),
         user_id: buyerId,
         total_amount: totalAmount,
-        purchase_datee: new Date(),
-        created_at: new Date(),
+        // purchase_date and created_at default to now() in the database.
       },
       include: {
         suppliers: true,
@@ -104,7 +103,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
 
     // Create purchase items, increase stock, and record movements
     for (const { productId, quantity, unitCost, subtotal } of lines) {
-      await tx.purchase_items.create({
+      await tx.purchaseItem.create({
         data: {
           purchase_id: purchase.id,
           product_id: productId,
@@ -149,7 +148,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
 // GET ALL PURCHASES
 // ======================================
 const getPurchases = async () => {
-  return await prisma.purchases.findMany({
+  return await prisma.purchase.findMany({
     include: {
       suppliers: true,
       users: {
@@ -184,7 +183,7 @@ const getPurchases = async () => {
 const getPurchaseById = async (id) => {
   const purchaseId = Number(id);
 
-  const purchase = await prisma.purchases.findUnique({
+  const purchase = await prisma.purchase.findUnique({
     where: {
       id: purchaseId,
     },
@@ -227,7 +226,7 @@ const getPurchaseById = async (id) => {
 const updatePurchase = async (id, data) => {
   const purchaseId = Number(id);
 
-  const purchase = await prisma.purchases.findUnique({
+  const purchase = await prisma.purchase.findUnique({
     where: { id: purchaseId },
   });
 
@@ -236,7 +235,7 @@ const updatePurchase = async (id, data) => {
   }
 
   // Verify the supplier exists
-  const supplier = await prisma.suppliers.findUnique({
+  const supplier = await prisma.supplier.findUnique({
     where: { id: Number(data.supplierId) },
   });
 
@@ -244,7 +243,7 @@ const updatePurchase = async (id, data) => {
     throw new NotFoundError("Supplier not found");
   }
 
-  return await prisma.purchases.update({
+  return await prisma.purchase.update({
     where: { id: purchaseId },
     data: {
       supplier_id: Number(data.supplierId),
@@ -275,7 +274,7 @@ const updatePurchase = async (id, data) => {
 const deletePurchase = async (id) => {
   const purchaseId = Number(id);
 
-  const purchase = await prisma.purchases.findUnique({
+  const purchase = await prisma.purchase.findUnique({
     where: { id: purchaseId },
   });
 
@@ -285,12 +284,12 @@ const deletePurchase = async (id) => {
 
   return await prisma.$transaction(async (tx) => {
     // Delete related purchase items first
-    await tx.purchase_items.deleteMany({
+    await tx.purchaseItem.deleteMany({
       where: { purchase_id: purchaseId },
     });
 
     // Delete the purchase record
-    return await tx.purchases.delete({
+    return await tx.purchase.delete({
       where: { id: purchaseId },
     });
   });

@@ -31,7 +31,7 @@ const PUBLIC_USER_SELECT = {
 // Prisma P2025 (no row to update) -> 404 with a clear message.
 const updateUser = async (db, id, data) => {
   try {
-    return await db.users.update({
+    return await db.user.update({
       where: { id },
       data,
       select: PUBLIC_USER_SELECT,
@@ -42,9 +42,9 @@ const updateUser = async (db, id, data) => {
   }
 };
 
-// roles.name is not unique in the database, so look it up by name.
+// roles.name is UNIQUE in the database.
 const findRole = async (name) => {
-  const role = await prisma.roles.findFirst({ where: { name } });
+  const role = await prisma.role.findUnique({ where: { name } });
   if (!role) {
     throw new AppError(
       `Role ${name} is not set up. Run npm run db:seed.`,
@@ -59,7 +59,7 @@ const findRole = async (name) => {
 // LIST AND READ
 // ======================================
 const getAllUsers = async () => {
-  return await prisma.users.findMany({
+  return await prisma.user.findMany({
     select: PUBLIC_USER_SELECT,
     orderBy: {
       id: "asc",
@@ -69,7 +69,7 @@ const getAllUsers = async () => {
 
 // id is already a positive integer (checked by Zod in the route).
 const getUserById = async (id) => {
-  const user = await prisma.users.findUnique({
+  const user = await prisma.user.findUnique({
     where: {
       id,
     },
@@ -90,7 +90,7 @@ const createUser = async ({ name, email, role }) => {
   const { id: roleId } = await findRole(role);
   const temporaryPassword = generateTemporaryPassword();
 
-  const user = await prisma.users.create({
+  const user = await prisma.user.create({
     data: {
       name,
       email: String(email).trim().toLowerCase(),

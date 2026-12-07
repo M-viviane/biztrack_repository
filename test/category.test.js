@@ -15,8 +15,20 @@ let products;
 let writes;
 let lastInclude;
 
+// Like Prisma's where: plain values, { equals, mode: "insensitive" }, NOT.
+const matchValue = (actual, expected) => {
+  if (expected && typeof expected === "object" && "equals" in expected) {
+    return expected.mode === "insensitive"
+      ? String(actual).toLowerCase() === String(expected.equals).toLowerCase()
+      : actual === expected.equals;
+  }
+  return actual === expected;
+};
+
 const matches = (row, where = {}) =>
-  Object.entries(where).every(([key, value]) => row[key] === value);
+  Object.entries(where).every(([key, value]) =>
+    key === "NOT" ? !matches(row, value) : matchValue(row[key], value),
+  );
 
 // Like Prisma's include: { product: { where: {...} } }
 const withProducts = (category, include) => {
@@ -31,8 +43,8 @@ const withProducts = (category, include) => {
 };
 
 const fakePrisma = {
-  users: withSessionUsers(), // the logged-in user, for the auth middleware
-  categories: {
+  user: withSessionUsers(), // the logged-in user, for the auth middleware
+  category: {
     create: async ({ data }) => {
       const row = { id: categories.length + 1, ...data };
       categories.push(row);
@@ -118,6 +130,72 @@ test("POST creates an active category and strips unknown fields", async () => {
   assert.equal(res.body.data.name, "Drinks"); // trimmed
   assert.equal(res.body.data.isActive, true); // isActive from the body ignored
   assert.equal(res.body.data.id, 3); // id from the body ignored
+});
+
+// ---- Unique names -------------------------------------------------------------
+test("POST with a name already used (any case) is a 409 and writes nothing", async () => {
+  const res = await request("POST", "/api/category", {
+    body: { name: " SOAPS " },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error.code, "CONFLICT");
+  assert.equal(
+    res.body.error.message,
+    'A category named "Soaps" already exists',
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("POST with the name of a retired category is a 409 that says so", async () => {
+  const res = await request("POST", "/api/category", {
+    body: { name: "old stuff" },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(
+    res.body.error.message,
+    'A retired category is named "Old stuff". Choose another name.',
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("PUT may keep its own name (even in another case)", async () => {
+  const res = await request("PUT", "/api/category/1", {
+    body: { name: "SOAPS" },
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(categories[0].name, "SOAPS");
+});
+
+test("PUT to another category's name is a 409 and changes nothing", async () => {
+  const res = await request("PUT", "/api/category/1", {
+    body: { name: "Old Stuff" },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error.code, "CONFLICT");
+  assert.equal(categories[0].name, "Soaps");
+  assert.equal(writes.length, 0);
+});
+
+test("a duplicate that races past the check is still a 409 (unique index, P2002)", async () => {
+  const create = fakePrisma.category.create;
+  fakePrisma.category.create = async () => {
+    const error = new Error("Unique constraint failed");
+    error.code = "P2002";
+    throw error;
+  };
+  try {
+    const res = await request("POST", "/api/category", {
+      body: { name: "Drinks" },
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, "CONFLICT");
+  } finally {
+    fakePrisma.category.create = create;
+  }
 });
 
 test("POST without a name is a 400 VALIDATION_ERROR and writes nothing", async () => {

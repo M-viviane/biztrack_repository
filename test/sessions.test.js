@@ -58,7 +58,7 @@ const notFound = () =>
   Object.assign(new Error("Record not found"), { code: "P2025" });
 
 const fakeModels = {
-  users: {
+  user: {
     findUnique: async ({ where, select, include }) => {
       const row = users.find((u) => matches(u, where));
       return row ? shapeUser(row, { select, include }) : null;
@@ -81,8 +81,8 @@ const fakeModels = {
       return shapeUser(row, { select });
     },
   },
-  roles: {
-    findFirst: async ({ where }) =>
+  role: {
+    findUnique: async ({ where }) =>
       Object.values(ROLES).find((r) => r.name === where.name) ?? null,
   },
   refreshToken: {

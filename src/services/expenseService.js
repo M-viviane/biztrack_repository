@@ -69,7 +69,7 @@ const updateExpense = async (id, data) => {
     data: {
       ...data,
       ...(data.amount !== undefined && { amount: toMoney(data.amount) }),
-      updatedAt: new Date(),
+      // updatedAt is set by Prisma (@updatedAt).
     },
   });
 };

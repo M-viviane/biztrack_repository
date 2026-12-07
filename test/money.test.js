@@ -58,8 +58,8 @@ const fakeModels = {
     upsert: async () => ({}),
   },
   inventoryMovement: { create: async () => ({}) },
-  sales: {
-    create: record("sales"),
+  sale: {
+    create: record("sale"),
     findMany: async () => salesRows,
     aggregate: async () => ({
       _sum: {
@@ -70,11 +70,11 @@ const fakeModels = {
     }),
     count: async () => salesRows.length,
   },
-  sale_items: { create: record("sale_items") },
-  purchases: { create: record("purchases") },
-  purchase_items: { create: record("purchase_items") },
-  suppliers: { findUnique: async ({ where }) => ({ id: where.id }) },
-  users: withSessionUsers({
+  saleItem: { create: record("saleItem") },
+  purchase: { create: record("purchase") },
+  purchaseItem: { create: record("purchaseItem") },
+  supplier: { findUnique: async ({ where }) => ({ id: where.id }) },
+  user: withSessionUsers({
     findUnique: async ({ where }) => ({ id: where.id }),
   }),
   expense: {
@@ -353,7 +353,7 @@ test("a sale of 0.10 + 0.20 is saved and returned as exactly 0.30", async () => 
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.equal(res.body.data.total_amount, "0.30");
 
-  const [sale] = writesTo("sales");
+  const [sale] = writesTo("sale");
   assert.ok(Decimal.isDecimal(sale.total_amount), "saved as Decimal");
   assert.equal(sale.total_amount.toFixed(2), "0.30");
 });
@@ -364,12 +364,12 @@ test("sale lines are saved as Decimal unit price and line total", async () => {
     items: [{ productId: 3, quantity: 3 }],
   });
 
-  const [line] = writesTo("sale_items");
+  const [line] = writesTo("saleItem");
   assert.ok(Decimal.isDecimal(line.unit_price));
   assert.ok(Decimal.isDecimal(line.total_price));
   assert.equal(line.unit_price.toFixed(2), "19.99");
   assert.equal(line.total_price.toFixed(2), "59.97");
-  assert.equal(writesTo("sales")[0].total_amount.toFixed(2), "59.97");
+  assert.equal(writesTo("sale")[0].total_amount.toFixed(2), "59.97");
 });
 
 test("a purchase with decimal unit costs is exact, sent as strings", async () => {
@@ -384,7 +384,7 @@ test("a purchase with decimal unit costs is exact, sent as strings", async () =>
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.equal(res.body.data.total_amount, "0.50");
 
-  const lines = writesTo("purchase_items");
+  const lines = writesTo("purchaseItem");
   assert.deepEqual(
     lines.map((l) => [l.unit_cost.toFixed(2), l.total_cost.toFixed(2)]),
     [
@@ -437,7 +437,10 @@ test("a purchase total too large for DECIMAL(12,2) is a 400, even if each line f
     res.body.error.details.map((d) => d.field),
     ["items"],
   );
-  assert.match(res.body.error.details[0].message, /Purchase total is too large/);
+  assert.match(
+    res.body.error.details[0].message,
+    /Purchase total is too large/,
+  );
 });
 
 test("an invalid unit cost is reported once, without crashing the total check", async () => {

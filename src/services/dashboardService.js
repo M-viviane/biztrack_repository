@@ -12,10 +12,10 @@ const getDashboard = async () => {
   });
 
   // Total sales
-  const totalSales = await prisma.sales.count();
+  const totalSales = await prisma.sale.count();
 
   // Total revenue
-  const revenueResult = await prisma.sales.aggregate({
+  const revenueResult = await prisma.sale.aggregate({
     _sum: {
       total_amount: true,
     },

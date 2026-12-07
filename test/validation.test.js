@@ -34,7 +34,7 @@ require.cache[prismaPath] = {
     {},
     {
       get: (_target, name) =>
-        name === "users" ? withSessionUsers(failingModel) : failingModel,
+        name === "user" ? withSessionUsers(failingModel) : failingModel,
     },
   ),
 };

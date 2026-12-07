@@ -40,7 +40,7 @@ const authenticate =
       authHeader.slice("Bearer ".length),
     );
 
-    const user = await prisma.users.findUnique({
+    const user = await prisma.user.findUnique({
       where: { id: userId },
       select: SESSION_USER_SELECT,
     });
