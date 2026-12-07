@@ -354,7 +354,8 @@ test("creating a purchase succeeds (stock is increased through tx.inventory)", a
   });
 
   assert.equal(res.status, 201, JSON.stringify(res.body));
-  assert.equal(res.body.data.total_amount, 500);
+  // Money is sent as a string with exactly 2 decimals.
+  assert.equal(res.body.data.total_amount, "500.00");
   assert.ok(stockIncreased);
 });
 

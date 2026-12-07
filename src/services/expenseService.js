@@ -1,9 +1,11 @@
 const prisma = require("../config/prisma");
 const { NotFoundError } = require("../utils/AppError");
+const { toMoney } = require("../utils/money");
 
 // Input is already checked by Zod (src/validators/expensevalidator.js):
-// ids are positive integers, amount is a number > 0, category is allowed,
-// expenseDate is a Date. This file only handles database rules.
+// ids are positive integers, amount is a money string > 0 with at most
+// 2 decimals, category is allowed, expenseDate is a Date. This file only
+// handles database rules. amount is stored as an exact Decimal.
 
 // Throws 404 if there is no expense with this id.
 const findExpenseOrFail = async (id) => {
@@ -33,7 +35,7 @@ const createExpense = async ({
       title,
       category,
       description: description ?? null,
-      amount,
+      amount: toMoney(amount),
       expenseDate: expenseDate ?? new Date(),
     },
   });
@@ -66,6 +68,7 @@ const updateExpense = async (id, data) => {
     where: { id },
     data: {
       ...data,
+      ...(data.amount !== undefined && { amount: toMoney(data.amount) }),
       updatedAt: new Date(),
     },
   });

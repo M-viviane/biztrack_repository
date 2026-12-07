@@ -1,4 +1,11 @@
 const prisma = require("../config/prisma");
+const { formatMoney, sumMoney, toMoney } = require("../utils/money");
+
+// Money is added with Decimal (never JS floats) and returned as a string
+// with exactly 2 decimals, e.g. "1500.00". See docs/adr/0001-money-as-decimal.md.
+
+// Prisma's _sum is null when there are no rows.
+const moneyOrZero = (value) => toMoney(value ?? 0);
 
 // =========================
 // SALES SUMMARY
@@ -15,14 +22,9 @@ const getSalesSummary = async () => {
     },
   });
 
-  let totalSales = 0;
   const salesByDate = {};
 
   for (const sale of sales) {
-    const amount = Number(sale.total_amount || 0);
-
-    totalSales += amount;
-
     const date = sale.sale_date
       ? new Intl.DateTimeFormat("en-CA", {
           timeZone: "Africa/Kigali",
@@ -33,22 +35,23 @@ const getSalesSummary = async () => {
       : "Unknown date";
 
     if (!salesByDate[date]) {
-      salesByDate[date] = {
-        date,
-        numberOfSales: 0,
-        totalAmount: 0,
-      };
+      salesByDate[date] = { date, numberOfSales: 0, amounts: [] };
     }
 
     salesByDate[date].numberOfSales += 1;
-    salesByDate[date].totalAmount += amount;
-    `1`;
+    salesByDate[date].amounts.push(sale.total_amount);
   }
 
   return {
-    totalSales,
+    totalSales: formatMoney(sumMoney(sales.map((sale) => sale.total_amount))),
     numberOfSales: sales.length,
-    salesByDate: Object.values(salesByDate),
+    salesByDate: Object.values(salesByDate).map(
+      ({ date, numberOfSales, amounts }) => ({
+        date,
+        numberOfSales,
+        totalAmount: formatMoney(sumMoney(amounts)),
+      }),
+    ),
   };
 };
 
@@ -69,32 +72,35 @@ const getExpenseSummary = async () => {
     },
   });
 
-  let totalExpenses = 0;
   const expensesByCategory = {};
 
   for (const expense of expenses) {
-    const amount = Number(expense.amount || 0);
-
-    totalExpenses += amount;
-
     const category = expense.category || "OTHER";
 
     if (!expensesByCategory[category]) {
       expensesByCategory[category] = {
         category,
         numberOfExpenses: 0,
-        totalAmount: 0,
+        amounts: [],
       };
     }
 
     expensesByCategory[category].numberOfExpenses += 1;
-    expensesByCategory[category].totalAmount += amount;
+    expensesByCategory[category].amounts.push(expense.amount);
   }
 
   return {
-    totalExpenses,
+    totalExpenses: formatMoney(
+      sumMoney(expenses.map((expense) => expense.amount)),
+    ),
     numberOfExpenses: expenses.length,
-    expensesByCategory: Object.values(expensesByCategory),
+    expensesByCategory: Object.values(expensesByCategory).map(
+      ({ category, numberOfExpenses, amounts }) => ({
+        category,
+        numberOfExpenses,
+        totalAmount: formatMoney(sumMoney(amounts)),
+      }),
+    ),
   };
 };
 
@@ -108,10 +114,8 @@ const getRevenue = async () => {
     },
   });
 
-  const revenue = Number(result._sum.total_amount || 0);
-
   return {
-    revenue,
+    revenue: formatMoney(moneyOrZero(result._sum.total_amount)),
   };
 };
 
@@ -131,15 +135,13 @@ const getProfit = async () => {
     },
   });
 
-  const revenue = Number(revenueResult._sum.total_amount || 0);
-  const totalExpenses = Number(expenseResult._sum.amount || 0);
-
-  const profit = revenue - totalExpenses;
+  const revenue = moneyOrZero(revenueResult._sum.total_amount);
+  const totalExpenses = moneyOrZero(expenseResult._sum.amount);
 
   return {
-    revenue,
-    totalExpenses,
-    profit,
+    revenue: formatMoney(revenue),
+    totalExpenses: formatMoney(totalExpenses),
+    profit: formatMoney(revenue.minus(totalExpenses)),
   };
 };
 

@@ -1,5 +1,6 @@
 const prisma = require("../config/prisma");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
+const { toMoneyOrNull } = require("../utils/money");
 
 // A product may only be put in a category that exists AND is active.
 // - no such category  -> 404
@@ -26,10 +27,9 @@ const checkCategoryIsUsable = async (categoryId) => {
   }
 };
 
-// Missing (null/undefined) -> null; anything else -> a number.
-// Not a truthiness check: a price of 0 must stay 0, not become null.
-const toNumberOrNull = (value) =>
-  value === null || value === undefined ? null : Number(value);
+// Prices go through toMoneyOrNull: missing (null/undefined) -> null,
+// anything else -> an exact Decimal. Not a truthiness check: a price of 0
+// must stay 0, not become null.
 
 // CREATE PRODUCT
 const createProduct = async (data) => {
@@ -40,8 +40,8 @@ const createProduct = async (data) => {
       name: data.name,
       sku: data.sku,
       category_id: data.category_id ? Number(data.category_id) : null,
-      cost_price: toNumberOrNull(data.cost_price),
-      selling_price: toNumberOrNull(data.selling_price),
+      cost_price: toMoneyOrNull(data.cost_price),
+      selling_price: toMoneyOrNull(data.selling_price),
       unit: data.unit,
       description: data.description,
       isActive: true,
@@ -90,7 +90,7 @@ const buildProductUpdate = (data) => {
   const update = {};
 
   const textFields = ["name", "sku", "unit", "description"];
-  const numberFields = ["category_id", "cost_price", "selling_price"];
+  const moneyFields = ["cost_price", "selling_price"];
 
   for (const field of textFields) {
     if (data[field] !== undefined) {
@@ -98,9 +98,14 @@ const buildProductUpdate = (data) => {
     }
   }
 
-  for (const field of numberFields) {
+  if (data.category_id !== undefined) {
+    update.category_id =
+      data.category_id === null ? null : Number(data.category_id);
+  }
+
+  for (const field of moneyFields) {
     if (data[field] !== undefined) {
-      update[field] = data[field] === null ? null : Number(data[field]);
+      update[field] = toMoneyOrNull(data[field]);
     }
   }
 

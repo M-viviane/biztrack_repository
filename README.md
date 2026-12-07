@@ -124,6 +124,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma`       |
 | `npm run db:seed`        | Add the roles and the first admin (see step 6)                     |
 | `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
+| `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
 
 ## Using the API
 
@@ -250,6 +251,57 @@ curl -X POST http://localhost:5000/api/sales \
   -H "Content-Type: application/json" \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
+
+### Money: exact, with two decimals
+
+Every price and total is stored **exactly** as `DECIMAL(12,2)` (up to
+9,999,999,999.99) and calculated without floating point, so reports match
+receipts. Why: [ADR 0001](docs/adr/0001-money-as-decimal.md).
+
+**Responses send money as a string with exactly 2 decimals.** A price that
+is not set is `null`.
+
+```json
+{ "data": { "id": 1, "name": "Soap", "cost_price": "300.00", "selling_price": "500.00" } }
+```
+
+| Where                     | Money fields                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| Products                  | `cost_price`, `selling_price`                                                |
+| Sales                     | `total_amount`; each of `sale_items`: `unit_price`, `total_price`            |
+| Purchases                 | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost`          |
+| Expenses                  | `amount`                                                                     |
+| `GET /api/reports/…`      | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`            |
+| `GET /api/dashboard`      | `totalRevenue`, `totalExpenses`, `profit`                                    |
+
+Show these strings as they are, or parse them with a decimal library.
+Do not turn them into JavaScript numbers to add them up.
+
+**Sending money** (`cost_price`, `selling_price`, `unitCost`, `amount`):
+a number (`19.99`) or a string (`"19.99"`).
+
+| Rule                                              | Example refused (400 `VALIDATION_ERROR`) |
+| ------------------------------------------------- | ---------------------------------------- |
+| At most 2 decimals (refused, never rounded)       | `1.005`                                  |
+| At most 10 digits before the point                | `12345678901`                            |
+| Not negative; an expense `amount` must be > 0     | `-1`, expense `0`                        |
+| Plain digits only                                 | `"1e3"`, `"1,50"`, `"abc"`, `true`       |
+
+RWF has no cents in daily use, so whole numbers (`1500`) are fine; they are
+returned as `"1500.00"`.
+
+A total too large for the column is refused: a purchase with **400**
+`VALIDATION_ERROR` (field `items` or `items.N`), a sale with **409**
+`CONFLICT` (its total depends on the stored prices).
+
+> **Breaking change:** these fields used to be JSON numbers (`500`). Update
+> clients that compare or add them as numbers.
+
+**For developers:** never add or multiply money with `Number`, `+` or `*`.
+Use `src/utils/money.js` (`toMoney`, `lineTotal`, `sumMoney`,
+`formatMoney`), which uses Prisma's `Decimal`. Validate money input with
+`money()` from `src/validators/common.js`. Any `Decimal` in a response is
+formatted for you by the app's JSON replacer.
 
 ### Who made each record
 
@@ -494,8 +546,9 @@ src/
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
-  utils/              helpers (JWT, passwords, AppError classes)
-scripts/              smoke-auth.js: smoke test against a running server
+  utils/              helpers (JWT, passwords, money, AppError classes)
+scripts/              smoke-auth.js, smoke-money.js: smoke tests against a running server
+docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
 
@@ -528,6 +581,33 @@ reset, and deactivation. It prints PASS/FAIL for each check and exits with
 code 1 if any fail. It takes about a minute, because it waits out the login
 rate limit once. The throwaway user is left **deactivated** (the API has no
 delete). Run `npm run db:migrate` and `npm run db:seed` on the server first.
+
+To check exact money (after the `money_decimal_12_2` migration), with the
+same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:money
+```
+
+It creates a throwaway category and product priced `0.10` / `19.99`, checks
+the prices come back as `"0.10"` / `"19.99"`, that `1.005` is refused, that
+a purchase of 3 × 0.10 + 1 × 0.20 totals exactly `"0.50"` (needs one
+existing supplier, otherwise skipped), and that report and dashboard totals
+are 2-decimal strings. Afterwards it deletes the purchase and retires the
+product and category. It records no sale, because sales cannot be deleted.
+
+**If the money migration stops** with `Money migration stopped, these
+values would not fit DECIMAL(12,2) exactly: …` (Prisma error `P3018`),
+nothing was changed. The message lists each row (for example
+`Expense 12 amount`). To recover:
+
+1. Fix those values by hand, e.g. set the expense to the 2-decimal amount on
+   its receipt.
+2. Tell Prisma the failed attempt changed nothing:
+   `npx prisma migrate resolve --rolled-back 20261207100000_money_decimal_12_2`
+3. Run `npm run db:migrate` again.
 
 ## Code quality
 

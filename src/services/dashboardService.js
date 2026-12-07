@@ -1,4 +1,7 @@
 const prisma = require("../config/prisma");
+const { formatMoney, toMoney } = require("../utils/money");
+
+// Money totals are Decimal (never JS floats), returned as "1500.00".
 
 const getDashboard = async () => {
   // Total products (retired products are not counted)
@@ -18,7 +21,7 @@ const getDashboard = async () => {
     },
   });
 
-  const totalRevenue = Number(revenueResult._sum.total_amount || 0);
+  const totalRevenue = toMoney(revenueResult._sum.total_amount ?? 0);
 
   // Total expenses
   const expenseResult = await prisma.expense.aggregate({
@@ -27,10 +30,10 @@ const getDashboard = async () => {
     },
   });
 
-  const totalExpenses = Number(expenseResult._sum.amount || 0);
+  const totalExpenses = toMoney(expenseResult._sum.amount ?? 0);
 
   // Profit
-  const profit = totalRevenue - totalExpenses;
+  const profit = totalRevenue.minus(totalExpenses);
 
   // Get inventory records of active products only, so retired products
   // do not add to stock totals or trigger low-stock alerts
@@ -63,9 +66,9 @@ const getDashboard = async () => {
   return {
     totalProducts,
     totalSales,
-    totalRevenue,
-    totalExpenses,
-    profit,
+    totalRevenue: formatMoney(totalRevenue),
+    totalExpenses: formatMoney(totalExpenses),
+    profit: formatMoney(profit),
     totalStock,
     lowStockProducts,
     highStockProducts,

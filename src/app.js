@@ -7,7 +7,14 @@ const {
   apiRateLimit,
 } = require("./middleware/security");
 
+const { moneyJsonReplacer } = require("./utils/money");
+
 const app = express();
+
+// Every money value (Prisma Decimal) in a JSON response is sent as a
+// string with exactly 2 decimals, e.g. "1500.00". See
+// docs/adr/0001-money-as-decimal.md.
+app.set("json replacer", moneyJsonReplacer);
 
 // ========================================
 // GLOBAL MIDDLEWARE (order matters)

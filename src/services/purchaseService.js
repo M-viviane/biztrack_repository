@@ -5,25 +5,33 @@ const {
   UnauthorizedError,
 } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
+const {
+  assertMoneyInRange,
+  lineTotal,
+  sumMoney,
+  toMoney,
+} = require("../utils/money");
 
 // ======================================
 // CREATE PURCHASE
 // ======================================
 // Input is already checked by Zod (src/validators/purchasevalidator.js):
-// ids and quantities are positive integers, unitCost >= 0, items not empty.
+// ids and quantities are positive integers, unitCost is a money string
+// >= 0 with at most 2 decimals, items not empty.
 // userId must be the logged-in user's id (req.user.id), never a value
 // from the request body.
 const createPurchase = async ({ supplierId, userId, items }) => {
   const buyerId = requireUserId(userId, "record a purchase");
 
   return await prisma.$transaction(async (tx) => {
-    let totalAmount = 0;
+    // Money is Decimal, never a JS float (unitCost arrives as "12.50").
+    const lines = [];
 
     // Validate products and calculate total purchase amount
     for (const item of items) {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
-      const unitCost = Number(item.unitCost);
+      const unitCost = toMoney(item.unitCost);
 
       const product = await tx.product.findUnique({
         where: { id: productId },
@@ -39,8 +47,14 @@ const createPurchase = async ({ supplierId, userId, items }) => {
         );
       }
 
-      totalAmount += quantity * unitCost;
+      const subtotal = lineTotal(unitCost, quantity);
+      assertMoneyInRange(subtotal, `Line total for product ${productId}`);
+
+      lines.push({ productId, quantity, unitCost, subtotal });
     }
+
+    const totalAmount = sumMoney(lines.map((line) => line.subtotal));
+    assertMoneyInRange(totalAmount, "Purchase total");
 
     // Verify that the supplier exists
     const supplier = await tx.suppliers.findUnique({
@@ -89,18 +103,14 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     });
 
     // Create purchase items, increase stock, and record movements
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const quantity = Number(item.quantity);
-      const unitCost = Number(item.unitCost);
-
+    for (const { productId, quantity, unitCost, subtotal } of lines) {
       await tx.purchase_items.create({
         data: {
           purchase_id: purchase.id,
           product_id: productId,
           quantity,
           unit_cost: unitCost,
-          total_cost: quantity * unitCost,
+          total_cost: subtotal,
         },
       });
 

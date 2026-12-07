@@ -86,6 +86,14 @@ test("retired stock is left out of totals and low-stock alerts", async () => {
   assert.equal(dashboard.highStockProducts, 1);
 });
 
+test("money totals are 2-decimal strings", async () => {
+  const dashboard = await dashboardService.getDashboard();
+
+  assert.equal(dashboard.totalRevenue, "0.00");
+  assert.equal(dashboard.totalExpenses, "0.00");
+  assert.equal(dashboard.profit, "0.00");
+});
+
 test("the dashboard response keeps the same fields", async () => {
   const dashboard = await dashboardService.getDashboard();
 

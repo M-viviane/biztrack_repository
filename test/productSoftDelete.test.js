@@ -124,6 +124,8 @@ const purchaseService = require("../src/services/purchaseService");
 const inventoryService = require("../src/services/inventoryService");
 const saleController = require("../src/controllers/saleController");
 const { errorHandler } = require("../src/middleware/errorHandler");
+// Prices are exact Decimals; compare them as "500.00" strings.
+const { formatMoney } = require("../src/utils/money");
 
 // Express 5 sends errors thrown by async handlers to the error handler.
 // Do the same here, since these tests call controllers directly.
@@ -474,8 +476,8 @@ test("PUT accepts a price of 0 and stores 0, not null", async () => {
     cost_price: "0",
   });
 
-  assert.equal(product.selling_price, 0);
-  assert.equal(product.cost_price, 0);
+  assert.equal(formatMoney(product.selling_price), "0.00");
+  assert.equal(formatMoney(product.cost_price), "0.00");
 });
 
 // ---- Zero prices on create (0 is falsy, but it is a real price) ----------
@@ -488,11 +490,14 @@ test("createProduct stores a price of 0 as 0, not null", async () => {
     selling_price: "0", // sent as text
   });
 
-  assert.equal(product.cost_price, 0);
-  assert.equal(product.selling_price, 0);
+  assert.equal(formatMoney(product.cost_price), "0.00");
+  assert.equal(formatMoney(product.selling_price), "0.00");
   assert.deepEqual(
-    { cost: calls[0].data.cost_price, sell: calls[0].data.selling_price },
-    { cost: 0, sell: 0 },
+    {
+      cost: formatMoney(calls[0].data.cost_price),
+      sell: formatMoney(calls[0].data.selling_price),
+    },
+    { cost: "0.00", sell: "0.00" },
   );
 });
 
@@ -506,7 +511,7 @@ test("createProduct still stores a missing price as null", async () => {
   assert.equal(product.selling_price, null);
 });
 
-test("POST /api/products with zero prices returns them as 0", async () => {
+test("POST /api/products with zero prices keeps them as 0.00", async () => {
   const res = await runProductRoute("post", "/", {
     body: {
       name: "Free sample",
@@ -518,8 +523,8 @@ test("POST /api/products with zero prices returns them as 0", async () => {
   });
 
   assert.equal(res.statusCode, 201);
-  assert.equal(res.body.data.cost_price, 0);
-  assert.equal(res.body.data.selling_price, 0);
+  assert.equal(formatMoney(res.body.data.cost_price), "0.00");
+  assert.equal(formatMoney(res.body.data.selling_price), "0.00");
 });
 
 test("a product created with selling price 0 can be sold (it is not 'unset')", async () => {
@@ -536,7 +541,7 @@ test("a product created with selling price 0 can be sold (it is not 'unset')", a
     items: [{ productId: product.id, quantity: 2 }],
   });
 
-  assert.equal(sale.total_amount, 0);
+  assert.equal(formatMoney(sale.total_amount), "0.00");
 });
 
 test("PUT converts number fields sent as text", async () => {
@@ -545,7 +550,7 @@ test("PUT converts number fields sent as text", async () => {
     category_id: "4",
   });
 
-  assert.equal(product.selling_price, 750);
+  assert.equal(formatMoney(product.selling_price), "750.00");
   assert.equal(product.category_id, 4);
   assert.equal(product.cost_price, 300); // not sent, so unchanged
 });
@@ -578,7 +583,7 @@ test("a renamed product can still be sold (its price was kept)", async () => {
     items: [{ productId: 1, quantity: 1 }],
   });
 
-  assert.equal(sale.total_amount, 500);
+  assert.equal(formatMoney(sale.total_amount), "500.00");
 });
 
 // ---- Review fix 3: the seller comes from the login, not the body --------

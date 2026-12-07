@@ -1,6 +1,12 @@
 const prisma = require("../config/prisma");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
+const {
+  assertMoneyInRange,
+  lineTotal,
+  sumMoney,
+  toMoney,
+} = require("../utils/money");
 
 // =========================
 // CREATE SALE
@@ -12,7 +18,9 @@ const createSale = async ({ userId, items }) => {
   const sellerId = requireUserId(userId, "record a sale");
 
   const result = await prisma.$transaction(async (tx) => {
-    let totalAmount = 0;
+    // One entry per item, priced once, so the sale total and its lines
+    // always use the same price. Money is Decimal, never a JS float.
+    const lines = [];
 
     // Check products, prices and stock
     for (const item of items) {
@@ -57,10 +65,15 @@ const createSale = async ({ userId, items }) => {
         );
       }
 
-      const sellingPrice = Number(product.selling_price);
+      const unitPrice = toMoney(product.selling_price);
+      const subtotal = lineTotal(unitPrice, quantity);
+      assertMoneyInRange(subtotal, `Line total for product ${productId}`);
 
-      totalAmount += quantity * sellingPrice;
+      lines.push({ productId, quantity, unitPrice, subtotal });
     }
+
+    const totalAmount = sumMoney(lines.map((line) => line.subtotal));
+    assertMoneyInRange(totalAmount, "Sale total");
 
     // Create sale
     const sale = await tx.sales.create({
@@ -73,26 +86,14 @@ const createSale = async ({ userId, items }) => {
     });
 
     // Create sale items and decrease stock
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const quantity = Number(item.quantity);
-
-      const product = await tx.product.findUnique({
-        where: {
-          id: productId,
-        },
-      });
-
-      const sellingPrice = Number(product.selling_price);
-      const subtotal = quantity * sellingPrice;
-
+    for (const { productId, quantity, unitPrice, subtotal } of lines) {
       // Create sale item
       await tx.sale_items.create({
         data: {
           sale_id: sale.id,
           product_id: productId,
           quantity,
-          unit_price: sellingPrice,
+          unit_price: unitPrice,
           total_price: subtotal,
         },
       });
