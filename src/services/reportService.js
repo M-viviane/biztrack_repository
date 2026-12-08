@@ -136,11 +136,44 @@ const getProfit = async () => {
 
   const profit = revenue - totalExpenses;
 
+  const { costOfGoodsSold, salesLinesWithoutCost } = await getCostOfGoodsSold();
+
   return {
     revenue,
     totalExpenses,
     profit,
+    // What the goods sold cost, using the cost saved with each sale line
+    // (not today's cost_price), so it does not change when prices change.
+    costOfGoodsSold,
+    grossProfit: revenue - costOfGoodsSold,
+    // Lines with no saved cost (sold before costs were recorded, or a
+    // product with no cost_price). They are left out of costOfGoodsSold.
+    salesLinesWithoutCost,
   };
+};
+
+// Sum of quantity x unit_cost over all sale lines. Counted in hundredths
+// (whole numbers), so adding many amounts never drifts like floats do.
+const getCostOfGoodsSold = async () => {
+  const lines = await prisma.sale_items.findMany({
+    select: {
+      quantity: true,
+      unit_cost: true,
+    },
+  });
+
+  let hundredths = 0;
+  let salesLinesWithoutCost = 0;
+
+  for (const line of lines) {
+    if (line.unit_cost === null || line.unit_cost === undefined) {
+      salesLinesWithoutCost += 1;
+      continue;
+    }
+    hundredths += Math.round(Number(line.unit_cost) * 100) * (line.quantity || 0);
+  }
+
+  return { costOfGoodsSold: hundredths / 100, salesLinesWithoutCost };
 };
 
 // =========================

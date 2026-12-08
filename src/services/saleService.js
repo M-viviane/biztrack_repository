@@ -5,12 +5,26 @@ const {
   UnauthorizedError,
 } = require("../utils/AppError");
 
+// Merges lines for the same product into one line with the total quantity,
+// keeping the order in which each product first appears.
+// [{1,x2}, {2,x1}, {1,x3}] -> [{1,x5}, {2,x1}]
+const mergeLines = (items) => {
+  const quantities = new Map();
+  for (const item of items) {
+    const productId = Number(item.productId);
+    quantities.set(productId, (quantities.get(productId) ?? 0) + Number(item.quantity));
+  }
+  return [...quantities].map(([productId, quantity]) => ({ productId, quantity }));
+};
+
 // =========================
 // CREATE SALE
 // =========================
 // userId must be the logged-in user's id (req.user.id), never a value
 // from the request body. items are already checked by Zod (at least one,
-// each with a positive integer productId and quantity).
+// each with a positive integer productId and quantity). Anything else the
+// client sends (unit prices, totals, costs) is stripped by Zod and never
+// used: prices, costs and the total come from the database only.
 const createSale = async ({ userId, items }) => {
   const sellerId = Number(userId);
 
@@ -18,19 +32,23 @@ const createSale = async ({ userId, items }) => {
     throw new UnauthorizedError("A logged-in user is required to record a sale");
   }
 
+  // The same product on two lines becomes one line (stock, price and cost
+  // are then checked and saved once per product).
+  const lines = mergeLines(items);
+
   const result = await prisma.$transaction(async (tx) => {
+    // Load every product of the sale in ONE query.
+    const products = await tx.product.findMany({
+      where: { id: { in: lines.map((line) => line.productId) } },
+    });
+    const productById = new Map(products.map((product) => [product.id, product]));
+
     let totalAmount = 0;
+    const priced = [];
 
     // Check products, prices and stock
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const quantity = Number(item.quantity);
-
-      const product = await tx.product.findUnique({
-        where: {
-          id: productId,
-        },
-      });
+    for (const { productId, quantity } of lines) {
+      const product = productById.get(productId);
 
       if (!product) {
         throw new NotFoundError(`Product ${productId} not found`);
@@ -66,9 +84,19 @@ const createSale = async ({ userId, items }) => {
         );
       }
 
-      const sellingPrice = Number(product.selling_price);
+      const unitPrice = Number(product.selling_price);
+      const subtotal = quantity * unitPrice;
 
-      totalAmount += quantity * sellingPrice;
+      totalAmount += subtotal;
+      priced.push({
+        productId,
+        quantity,
+        unitPrice,
+        subtotal,
+        // The cost NOW, kept with the sale: profit stays right after the
+        // product's cost changes. null = the product has no cost set.
+        unitCost: product.cost_price,
+      });
     }
 
     // Create sale
@@ -82,27 +110,16 @@ const createSale = async ({ userId, items }) => {
     });
 
     // Create sale items and decrease stock
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const quantity = Number(item.quantity);
-
-      const product = await tx.product.findUnique({
-        where: {
-          id: productId,
-        },
-      });
-
-      const sellingPrice = Number(product.selling_price);
-      const subtotal = quantity * sellingPrice;
-
+    for (const { productId, quantity, unitPrice, subtotal, unitCost } of priced) {
       // Create sale item
       await tx.sale_items.create({
         data: {
           sale_id: sale.id,
           product_id: productId,
           quantity,
-          unit_price: sellingPrice,
+          unit_price: unitPrice,
           total_price: subtotal,
+          unit_cost: unitCost,
         },
       });
 

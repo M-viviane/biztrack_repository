@@ -85,6 +85,10 @@ model sale_items {
   quantity    Int?
   unit_price  Decimal? @db.Decimal(255, 0)
   total_price Decimal? @db.Decimal(255, 0)
+  // The product's cost_price at checkout, so profit stays right after the
+  // cost changes. null = not known (sales recorded before this column, or a
+  // product with no cost set).
+  unit_cost   Decimal? @db.Decimal(12, 2)
 
   product product? @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   sales   sales?   @relation(fields: [sale_id], references: [id], onDelete: NoAction, onUpdate: NoAction)

@@ -117,6 +117,7 @@ Log in again afterwards so your new token carries the ADMIN role.
 | `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
 | `npm run db:seed`        | Add the roles the app needs                                  |
+| `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
 
 ## Using the API
 
@@ -155,6 +156,41 @@ curl -X POST http://localhost:5000/api/sales \
   -H "Content-Type: application/json" \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
+
+Send only `productId` and `quantity` for each item. **Prices, costs and the
+total always come from the database**: anything else in the body
+(`unitPrice`, `unit_price`, `unit_cost`, `total_amount`, `userId`, …) is
+ignored.
+
+- **The same product on two lines is merged** into one line with the total
+  quantity, and the stock is checked for that total. Together the quantities
+  must still fit the column (else **400**).
+- An unknown product is **404**; a retired product, a product with no
+  selling price, or not enough stock is **409**. Nothing is saved then.
+- **Each line keeps the cost at the time of sale** in `unit_cost` (the
+  product's `cost_price` at checkout). Changing a product's cost later does
+  not change past sales, so profit stays right. `unit_cost` is `null` when
+  the cost is not known: sales recorded before this was added, or a product
+  with no `cost_price`.
+
+```json
+{ "sale_id": 12, "product_id": 1, "quantity": 3, "unit_price": "500", "total_price": "1500", "unit_cost": "300" }
+```
+
+`GET /api/reports/profit` uses those saved costs:
+
+| Field                   | Meaning                                                                 |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `revenue`               | Sum of all sale totals (unchanged)                                      |
+| `totalExpenses`         | Sum of all expenses (unchanged)                                         |
+| `profit`                | `revenue - totalExpenses` (unchanged)                                   |
+| `costOfGoodsSold`       | Sum of `quantity × unit_cost` over sale lines with a known cost (new)   |
+| `grossProfit`           | `revenue - costOfGoodsSold` (new)                                       |
+| `salesLinesWithoutCost` | Sale lines with no saved cost, left out of `costOfGoodsSold` (new)      |
+
+**For developers:** a sale loads all its products with one
+`findMany({ where: { id: { in: [...] } } })`. Do not look products up one
+by one in a loop.
 
 ### Endpoints and who can call them
 
@@ -362,6 +398,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, AppError classes)
+scripts/              smoke-sale-cost.js: smoke test against a running server
 test/                 automated tests (*.test.js)
 ```
 
@@ -375,6 +412,25 @@ npm test
 
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
+
+### Smoke test on a running server (e.g. staging)
+
+After `npm run db:migrate`, with an ADMIN account:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_SALES=1 npm run smoke:sale-cost
+```
+
+`SMOKE_ALLOW_SALES=1` is required because it records **one sale**, and sales
+cannot be deleted. It uses a throwaway product priced 0 (revenue does not
+change) with a cost of 1 (the cost of goods sold goes up by 3). It checks
+that a sale with the same product on two lines and fake client prices is
+saved as one line of 3 with the server's total, that the line keeps
+`unit_cost` 1 after the product's cost changes to 5, that the profit report
+has the new fields, and that a retired product cannot be sold. Afterwards
+the product and category are retired.
 
 ## Code quality
 
