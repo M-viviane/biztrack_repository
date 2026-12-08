@@ -4,6 +4,7 @@ const {
   NotFoundError,
   UnauthorizedError,
 } = require("../utils/AppError");
+const { takeStockForLines } = require("./stockService");
 
 // =========================
 // CREATE SALE
@@ -20,8 +21,10 @@ const createSale = async ({ userId, items }) => {
 
   const result = await prisma.$transaction(async (tx) => {
     let totalAmount = 0;
+    // One entry per item, priced once, so the total and the lines match.
+    const lines = [];
 
-    // Check products, prices and stock
+    // Check products and prices
     for (const item of items) {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
@@ -48,28 +51,17 @@ const createSale = async ({ userId, items }) => {
         );
       }
 
-      const inventory = await tx.inventory.findUnique({
-        where: {
-          productId,
-        },
-      });
-
-      if (!inventory) {
-        throw new ConflictError(
-          `Inventory not found for product ${productId}`
-        );
-      }
-
-      if (inventory.quantity < quantity) {
-        throw new ConflictError(
-          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`
-        );
-      }
-
       const sellingPrice = Number(product.selling_price);
+      const subtotal = quantity * sellingPrice;
 
-      totalAmount += quantity * sellingPrice;
+      totalAmount += subtotal;
+      lines.push({ productId, quantity, sellingPrice, subtotal });
     }
+
+    // Take the stock atomically, before anything is written. If any
+    // product does not have enough left (even because another cashier
+    // just sold it), this throws a 409 and the whole sale is undone.
+    await takeStockForLines(tx, lines);
 
     // Create sale
     const sale = await tx.sales.create({
@@ -81,20 +73,8 @@ const createSale = async ({ userId, items }) => {
       },
     });
 
-    // Create sale items and decrease stock
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const quantity = Number(item.quantity);
-
-      const product = await tx.product.findUnique({
-        where: {
-          id: productId,
-        },
-      });
-
-      const sellingPrice = Number(product.selling_price);
-      const subtotal = quantity * sellingPrice;
-
+    // Create sale items and stock movements
+    for (const { productId, quantity, sellingPrice, subtotal } of lines) {
       // Create sale item
       await tx.sale_items.create({
         data: {
@@ -103,19 +83,6 @@ const createSale = async ({ userId, items }) => {
           quantity,
           unit_price: sellingPrice,
           total_price: subtotal,
-        },
-      });
-
-      // Decrease inventory
-      await tx.inventory.update({
-        where: {
-          productId,
-        },
-        data: {
-          quantity: {
-            decrement: quantity,
-          },
-          updatedAt: new Date(),
         },
       });
 

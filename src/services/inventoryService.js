@@ -3,6 +3,7 @@ const {
   ConflictError,
   NotFoundError,
 } = require("../utils/AppError");
+const { takeStock } = require("./stockService");
 
 // =========================
 // STOCK IN
@@ -82,36 +83,18 @@ const stockOut = async ({ productId, quantity, reference }) => {
     throw new NotFoundError("Product not found");
   }
 
-  // Transaction
+  // Transaction: the stock change and its movement are saved together.
   const result = await prisma.$transaction(async (tx) => {
-    // Find inventory
-    const inventory = await tx.inventory.findUnique({
-      where: {
-        productId: productIdNumber,
-      },
+    // Decrease stock atomically (same helper as sales): 409 if there is
+    // not enough, even when another stock-out or sale runs at the same time.
+    await takeStock(tx, {
+      productId: productIdNumber,
+      quantity: quantityNumber,
     });
 
-    if (!inventory) {
-      throw new ConflictError("Inventory record not found");
-    }
-
-    // Prevent negative stock
-    if (inventory.quantity < quantityNumber) {
-      throw new ConflictError(
-        `Insufficient stock. Available quantity: ${inventory.quantity}`
-      );
-    }
-
-    // Decrease stock
-    const updatedInventory = await tx.inventory.update({
+    const updatedInventory = await tx.inventory.findUnique({
       where: {
         productId: productIdNumber,
-      },
-      data: {
-        quantity: {
-          decrement: quantityNumber,
-        },
-        updatedAt: new Date(),
       },
     });
 

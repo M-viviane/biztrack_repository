@@ -275,6 +275,8 @@ test("selling a product that does not exist is 404 NOT_FOUND", async () => {
 test("selling more than the stock is 409 CONFLICT", async () => {
   overrides["product.findUnique"] = async () => ({ id: 1, isActive: true, selling_price: 500 });
   overrides["inventory.findUnique"] = async () => ({ productId: 1, quantity: 2 });
+  // The atomic "quantity >= 5" update changes no row.
+  overrides["inventory.updateMany"] = async () => ({ count: 0 });
 
   const res = await request("POST", "/api/sales", {
     role: "STAFF",

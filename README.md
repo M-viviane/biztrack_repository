@@ -117,6 +117,7 @@ Log in again afterwards so your new token carries the ADMIN role.
 | `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
 | `npm run db:seed`        | Add the roles the app needs                                  |
+| `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
 
 ## Using the API
 
@@ -155,6 +156,37 @@ curl -X POST http://localhost:5000/api/sales \
   -H "Content-Type: application/json" \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
+
+### Stock is never oversold
+
+Two cashiers can check out the last item at the same moment: only one
+sale gets it. The other gets **409**:
+
+```json
+{ "error": { "code": "CONFLICT", "message": "Insufficient stock for product 1. Available quantity: 0", "details": null } }
+```
+
+- A sale is **all or nothing**. If any product is short, nothing is sold,
+  no stock is taken and no sale is saved. The same product on two lines is
+  checked for the total.
+- `POST /api/inventory/stock-out` follows the same rule (409 if there is not
+  enough; the message names the product).
+- The database refuses negative stock too (`CHECK (quantity >= 0)`). If
+  that ever fires, the API answers **409** `Insufficient stock: stock cannot
+  go below 0`, with the constraint in `details`.
+
+**For developers:** never read the stock and then write it. Take stock only
+through `src/services/stockService.js`:
+
+- `takeStock(db, { productId, quantity })` runs one atomic
+  `updateMany({ where: { productId, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } })`.
+  If it changes no row (`count = 0`) it throws a 409, which undoes the
+  surrounding transaction.
+- `takeStockForLines(db, lines)` does the same for a whole sale: repeated
+  products are added up, and products are taken in id order so two sales
+  can never deadlock each other.
+- Pass `tx` (the transaction) as `db`, so the stock and the records that go
+  with it are saved together.
 
 ### Endpoints and who can call them
 
@@ -255,7 +287,7 @@ A failed response always has the same shape:
 | 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
 | 403    | `FORBIDDEN`        | Your role is not allowed                                   |
 | 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
-| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
+| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock (also the database `CHECK` on stock) |
 | 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
 
 `details` is `null` when there is nothing more to say. When
@@ -350,7 +382,7 @@ Notes:
 ```
 prisma/
   schema.prisma       database tables
-  migrations/         database changes, in order (generated, do not edit)
+  migrations/         database changes, in order (never edit one that has been applied)
   seed.js             adds the roles (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
@@ -362,6 +394,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, AppError classes)
+scripts/              smoke-stock.js: smoke test against a running server
 test/                 automated tests (*.test.js)
 ```
 
@@ -375,6 +408,35 @@ npm test
 
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
+
+`test/stockConcurrency.test.js` fires **20 sales at once for 10 units** and
+checks that exactly 10 succeed and the stock ends at 0. Its fake database
+behaves like Postgres where it matters: requests interleave, the conditional
+update is atomic, negative stock is refused, and a failed transaction is
+rolled back.
+
+### Smoke test on a running server (e.g. staging)
+
+After `npm run db:migrate`, with an ADMIN account:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:stock
+```
+
+It creates a throwaway category and product, stocks in 10 units, and fires
+20 stock-outs of 1 unit at the same time: exactly 10 must succeed, 10 must
+get 409, and the stock must end at 0. Add `SMOKE_ALLOW_SALES=1` to do the
+same with 20 parallel **sales**; it is off by default because sales cannot
+be deleted (the product is priced 0, so revenue does not change). Afterwards
+the product and category are retired. Exits with code 1 if a check fails.
+
+**If the migration stops** with `Stock migration stopped, these products
+have negative stock: …` (Prisma error `P3018`), nothing was changed. Correct
+those stock levels by hand, then run
+`npx prisma migrate resolve --rolled-back 20261208090000_inventory_quantity_not_negative`
+and `npm run db:migrate` again.
 
 ## Code quality
 

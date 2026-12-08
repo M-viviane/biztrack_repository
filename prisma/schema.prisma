@@ -134,6 +134,9 @@ model users {
 model Inventory {
   id        Int      @id @default(autoincrement())
   productId Int      @unique
+  // Never below 0: the database has CHECK (quantity >= 0) (migration
+  // inventory_quantity_not_negative; Prisma cannot describe CHECKs). Take
+  // stock only through src/services/stockService.js (atomic decrement).
   quantity  Int      @default(0)
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @db.Timestamptz(6)

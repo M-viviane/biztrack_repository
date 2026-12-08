@@ -15,6 +15,21 @@ const {
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
+// Postgres 23514 (check_violation). Prisma with the pg adapter reports it as
+// P2039 with the driver's error inside meta. Returns the constraint name,
+// or null if this is not a check violation.
+const checkConstraintName = (err) => {
+  const cause = err.meta && err.meta.driverAdapterError && err.meta.driverAdapterError.cause;
+  if (!cause || cause.originalCode !== "23514") {
+    return null;
+  }
+  const match = /check constraint "([^"]+)"/.exec(cause.originalMessage || "");
+  return match ? match[1] : "";
+};
+
+// Stock CHECK constraints: the database refused to store negative stock.
+const STOCK_CHECKS = ["inventory_quantity_not_negative", "inventory_quantity_check"];
+
 // Turns known library errors (Prisma, JSON body parser) into AppErrors.
 // Returns null for anything we do not recognise.
 const toAppError = (err) => {
@@ -41,6 +56,19 @@ const toAppError = (err) => {
   // so it is never sent to the client.
   if (err.code === "P2003") {
     return new AppError("Referenced record does not exist.", 400, "BAD_REQUEST");
+  }
+
+  // Database CHECK constraint failed: 409, like other database rules.
+  // The final guard behind the atomic stock update (src/services/stockService.js).
+  // Prisma's message, which names tables, is never sent.
+  const constraint = checkConstraintName(err);
+  if (constraint !== null) {
+    return new ConflictError(
+      STOCK_CHECKS.includes(constraint)
+        ? "Insufficient stock: stock cannot go below 0"
+        : "This change breaks a database rule",
+      constraint ? { constraint } : null
+    );
   }
 
   // express.json(): the request body is not valid JSON
