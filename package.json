@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node --test",
     "dev": "nodemon src/server.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "db:migrate": "prisma migrate deploy",
+    "smoke:void": "node scripts/smoke-void.js"
   },
   "keywords": [],
   "author": "",

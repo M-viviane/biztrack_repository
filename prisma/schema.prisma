@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -31,6 +30,7 @@ model product {
   categories         categories?         @relation(fields: [category_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "product_category_id_fkey")
   purchase_items     purchase_items[]
   sale_items         sale_items[]
+  sale_return_items  sale_return_items[]
   inventory          Inventory?
   inventoryMovements InventoryMovement[]
 }
@@ -58,15 +58,32 @@ model purchases {
   supplier_id    Int
   user_id        Int
 
+  // Purchases are never deleted. A mistake is voided: the row stays, its
+  // stock is taken back out with OUT movements, and these record who, when
+  // and why. A database CHECK keeps the four fields consistent.
+  status      RecordStatus @default(COMPLETED)
+  voided_by   Int?
+  voided_at   DateTime?    @db.Timestamptz(6)
+  void_reason String?      @db.VarChar(500)
+
   // Required relations: every purchase must have a supplier and a user.
   suppliers suppliers @relation(fields: [supplier_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "purchase_supplier_id_fkey")
-  users     users     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "purchase_user_id_fkey")
+  users     users     @relation("PurchaseRecordedBy", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "purchase_user_id_fkey")
+  voidedBy  users?    @relation("PurchaseVoidedBy", fields: [voided_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   purchase_items purchase_items[]
 
   @@index([supplier_id], map: "fki_supplier_id")
   @@index([user_id], map: "fki_user_id")
   @@index([id], map: "fki_purchase_id")
+  @@index([status])
+}
+
+// Status of a sale or purchase. Nothing is deleted: a wrong record is
+// VOIDED and its stock is reversed.
+enum RecordStatus {
+  COMPLETED
+  VOIDED
 }
 
 model roles {
@@ -79,15 +96,19 @@ model roles {
 }
 
 model sale_items {
-  id          Int      @id @default(autoincrement())
-  sale_id     Int?
-  product_id  Int?
-  quantity    Int?
-  unit_price  Decimal? @db.Decimal(255, 0)
-  total_price Decimal? @db.Decimal(255, 0)
+  id                Int      @id @default(autoincrement())
+  sale_id           Int?
+  product_id        Int?
+  quantity          Int?
+  unit_price        Decimal? @db.Decimal(255, 0)
+  total_price       Decimal? @db.Decimal(255, 0)
+  // How many of this line have come back through partial returns.
+  // A database CHECK keeps it between 0 and quantity.
+  returned_quantity Int      @default(0)
 
-  product product? @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  sales   sales?   @relation(fields: [sale_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  product           product?            @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  sales             sales?              @relation(fields: [sale_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  sale_return_items sale_return_items[]
 
   @@index([product_id], map: "fki_sale_items_product_id_fkey")
   @@index([sale_id], map: "fki_sale_items_sale_id_fkey")
@@ -100,10 +121,58 @@ model sales {
   sale_date    DateTime? @db.Timestamptz(6)
   created_at   DateTime? @db.Timestamptz(6)
 
-  sale_items sale_items[]
-  users      users? @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Sales are never deleted. A wrong sale is voided: the row stays, its
+  // stock is put back with IN movements, and these record who, when and
+  // why. A database CHECK keeps the four fields consistent.
+  status      RecordStatus @default(COMPLETED)
+  voided_by   Int?
+  voided_at   DateTime?    @db.Timestamptz(6)
+  void_reason String?      @db.VarChar(500)
+
+  sale_items   sale_items[]
+  sale_returns sale_returns[]
+  users        users?         @relation("SaleSeller", fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  voidedBy     users?         @relation("SaleVoidedBy", fields: [voided_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([user_id], map: "fki_u")
+  @@index([status])
+}
+
+// A partial return: some units of some lines of a sale come back. The sale
+// stays COMPLETED; revenue is reduced by total_amount and the units go back
+// into stock with IN movements.
+model sale_returns {
+  id           Int      @id @default(autoincrement())
+  sale_id      Int
+  user_id      Int
+  reason       String   @db.VarChar(500)
+  total_amount Decimal  @db.Decimal(255, 0)
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+
+  sales             sales               @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users             users               @relation("SaleReturnRecordedBy", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sale_return_items sale_return_items[]
+
+  @@index([sale_id])
+  @@index([user_id])
+}
+
+model sale_return_items {
+  id           Int     @id @default(autoincrement())
+  return_id    Int
+  sale_item_id Int
+  product_id   Int
+  quantity     Int
+  unit_price   Decimal @db.Decimal(255, 0)
+  total_price  Decimal @db.Decimal(255, 0)
+
+  sale_returns sale_returns @relation(fields: [return_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sale_items   sale_items   @relation(fields: [sale_item_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product      product      @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([return_id])
+  @@index([sale_item_id])
+  @@index([product_id])
 }
 
 model suppliers {
@@ -126,9 +195,12 @@ model users {
   created_at DateTime? @default(now())
   updated_at DateTime? @updatedAt
 
-  roles     roles?     @relation(fields: [role_id], references: [id])
-  purchases purchases[]
-  sales     sales[]
+  roles           roles?         @relation(fields: [role_id], references: [id])
+  purchases       purchases[]    @relation("PurchaseRecordedBy")
+  sales           sales[]        @relation("SaleSeller")
+  voidedPurchases purchases[]    @relation("PurchaseVoidedBy")
+  voidedSales     sales[]        @relation("SaleVoidedBy")
+  saleReturns     sale_returns[] @relation("SaleReturnRecordedBy")
 }
 
 model Inventory {
@@ -147,12 +219,12 @@ enum InventoryMovementType {
 }
 
 model InventoryMovement {
-  id        Int                    @id @default(autoincrement())
+  id        Int                   @id @default(autoincrement())
   productId Int
   quantity  Int
   type      InventoryMovementType
   reference String?
-  createdAt DateTime               @default(now())
+  createdAt DateTime              @default(now())
 
   product product @relation(fields: [productId], references: [id])
 
@@ -171,4 +243,3 @@ model Expense {
   createdAt   DateTime @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @db.Timestamptz(6)
 }
-

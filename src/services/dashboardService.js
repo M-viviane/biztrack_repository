@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { COMPLETED_SALES, getNetRevenue } = require("./salesTotals");
 
 const getDashboard = async () => {
   // Total products (retired products are not counted)
@@ -8,17 +9,13 @@ const getDashboard = async () => {
     },
   });
 
-  // Total sales
-  const totalSales = await prisma.sales.count();
-
-  // Total revenue
-  const revenueResult = await prisma.sales.aggregate({
-    _sum: {
-      total_amount: true,
-    },
+  // Total sales (voided sales are kept but not counted)
+  const totalSales = await prisma.sales.count({
+    where: COMPLETED_SALES,
   });
 
-  const totalRevenue = Number(revenueResult._sum.total_amount || 0);
+  // Total revenue: completed sales minus their returns
+  const { revenue: totalRevenue } = await getNetRevenue();
 
   // Total expenses
   const expenseResult = await prisma.expense.aggregate({

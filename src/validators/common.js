@@ -26,8 +26,24 @@ const idParam = (name) =>
 // idParams("productId") for "/product/:productId".
 const idParams = (name = "id") => z.object({ [name]: idParam(name) });
 
+// Why a sale/purchase is being voided or returned. Stored for the audit
+// trail, so it must say something (3-500 characters after trimming).
+const reasonField = (field = "reason") =>
+  z
+    .string({ message: `${field} is required` })
+    .trim()
+    .min(3, `${field} must be at least 3 characters`)
+    .max(500, `${field} must be at most 500 characters`);
+
+// Body of POST /:id/void on sales and purchases.
+const voidSchema = z.object({
+  reason: reasonField(),
+});
+
 module.exports = {
   MAX_INT,
   positiveInt,
   idParams,
+  reasonField,
+  voidSchema,
 };

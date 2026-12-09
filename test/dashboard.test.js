@@ -45,6 +45,9 @@ const fakePrisma = {
     count: async () => 0,
     aggregate: async () => ({ _sum: { total_amount: 0 } }),
   },
+  sale_returns: {
+    aggregate: async () => ({ _sum: { total_amount: 0 } }),
+  },
   expense: {
     aggregate: async () => ({ _sum: { amount: 0 } }),
   },

@@ -117,6 +117,7 @@ Log in again afterwards so your new token carries the ADMIN role.
 | `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
 | `npm run db:seed`        | Add the roles the app needs                                  |
+| `npm run smoke:void`     | Smoke-test voids and returns on a running server (see below) |
 
 ## Using the API
 
@@ -189,11 +190,13 @@ curl -X POST http://localhost:5000/api/sales \
 | GET    | `/api/purchase`                               | Everyone           |
 | GET    | `/api/purchase/:id`                           | Everyone           |
 | POST   | `/api/purchase`                               | ADMIN, MANAGER     |
-| PUT    | `/api/purchase/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/purchase/:id`                           | ADMIN              |
+| PUT    | `/api/purchase/:id` (supplier and user only)  | ADMIN, MANAGER     |
+| POST   | `/api/purchase/:id/void`                      | ADMIN, MANAGER     |
 | GET    | `/api/sales`                                  | Everyone           |
 | GET    | `/api/sales/:id`                              | Everyone           |
 | POST   | `/api/sales`                                  | Everyone           |
+| POST   | `/api/sales/:id/void`                         | ADMIN, MANAGER     |
+| POST   | `/api/sales/:id/returns`                      | ADMIN, MANAGER     |
 | GET    | `/api/expenses`                               | ADMIN, MANAGER     |
 | GET    | `/api/expenses/:id`                           | ADMIN, MANAGER     |
 | POST   | `/api/expenses`                               | ADMIN, MANAGER     |
@@ -227,6 +230,83 @@ Categories work the same way: `DELETE /api/category/:id` retires one
 (`isActive = false`) and keeps the row. A retired category answers **404**
 to `GET`, `PUT` and `DELETE`. Category responses list only active products.
 
+### Correcting mistakes: voids and returns
+
+Sales and purchases are **never deleted or edited in ways that change
+money**. A mistake is corrected with a visible reversal, so the books always
+balance and the history stays complete.
+
+Every sale and purchase has a `status`:
+
+| Field         | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `status`      | `COMPLETED` (normal) or `VOIDED` (cancelled, kept for history) |
+| `voided_by`   | Id of the user who voided it (taken from the token)            |
+| `voided_at`   | When it was voided                                             |
+| `void_reason` | Why (3–500 characters)                                         |
+
+The database refuses a `VOIDED` row without all three details, and a
+`COMPLETED` row with any of them.
+
+**Void a sale or a purchase** (ADMIN, MANAGER):
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/void \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Rang up the wrong customer"}'
+```
+
+`POST /api/purchase/:id/void` works the same way. In **one transaction**:
+
+- **Sale:** every unit still with the customer goes back into stock with an
+  `IN` movement (reference `SALE-<id>-VOID`). Units already returned are not
+  added twice.
+- **Purchase:** the stock it added is taken back out with an `OUT` movement
+  per product (reference `PURCHASE-<id>-VOID`). If some of that stock has
+  already been sold, the void is refused with **409** (`details` gives
+  `productId`, `needed` and `inStock`) and nothing changes.
+- Voiding twice is **409**. A voided purchase cannot be edited (**409**), and
+  a voided sale cannot take returns (**409**).
+- Voided records stay in `GET` lists with their status. Reports and the
+  dashboard leave them out.
+
+**Partial return of a sale** (ADMIN, MANAGER): some units come back, and the
+sale stays `COMPLETED`.
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/returns \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Damaged in the box","items":[{"saleItemId":31,"quantity":1}]}'
+```
+
+- Lines are named by **sale line id** (`sale_items[].id` from
+  `GET /api/sales/:id`), because one sale can hold the same product twice.
+- The refund is the quantity times the price the line was sold at. Prices
+  sent by the client are ignored.
+- You cannot return more than is left on a line, counting earlier returns
+  (**409**). A line from another sale is **404**.
+- The units go back into stock with `IN` movements (reference
+  `SALE-<id>-RETURN-<returnId>`). Each line's `returned_quantity` goes up,
+  and the return appears under `sale_returns` on the sale.
+
+**Purchases:** `DELETE /api/purchase/:id` answers **405** and points to
+`/void`. `PUT /api/purchase/:id` can change only `supplierId` and `userId`.
+Any other field (items, quantities, costs, totals, status) is refused with
+**400**. To fix an amount, void the purchase and record a new one.
+
+**Reports:** revenue counts only `COMPLETED` sales, minus the refunds of
+their returns. `GET /api/reports/revenue` and `/profit` return `revenue`
+(net), `grossSales` and `returns`. `/sales-summary` adds `totalReturns` and
+`netSales`, and each day adds `numberOfReturns`, `returnedAmount` and
+`netAmount`. Returns are counted on the day they happen. The dashboard's
+`totalSales` and `totalRevenue` follow the same rules.
+
+**For developers:** voids and returns lock the sale or purchase row
+(`SELECT ... FOR UPDATE`, in `src/services/recordLocks.js`) before they read
+it. Two at once on the same record therefore run one after the other, and
+stock is never reversed twice. Use `getNetRevenue()` from
+`src/services/salesTotals.js` for any new revenue figure.
+
 ### Responses and errors
 
 A successful response puts the result under `data`:
@@ -255,7 +335,8 @@ A failed response always has the same shape:
 | 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
 | 403    | `FORBIDDEN`        | Your role is not allowed                                   |
 | 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
-| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
+| 405    | `METHOD_NOT_ALLOWED` | `DELETE` on a purchase or sale (void it instead)         |
+| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock, already voided, nothing left to return |
 | 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
 
 `details` is `null` when there is nothing more to say. When
@@ -280,6 +361,8 @@ controller, so services only ever receive valid data.
   (`"12"`) are turned into numbers, and text is trimmed.
 - **Unknown fields are dropped.** For example `isActive` on a product,
   `role` on register and `userId` on a sale are ignored, not saved.
+  The exception is `PUT /api/purchase/:id`: a field it cannot change gets
+  **400**, so a money correction is never silently ignored.
 - All problems are reported at once. Each entry in `details` says where it
   is (`params`, `query` or `body`), which field, and what is wrong.
 
@@ -363,6 +446,7 @@ src/
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, AppError classes)
 test/                 automated tests (*.test.js)
+scripts/              smoke tests to run against a real server (staging)
 ```
 
 A request goes: **route → middleware → controller → service → database**.
@@ -375,6 +459,26 @@ npm test
 
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
+
+### Smoke test on staging
+
+After deploying and running `npm run db:migrate`, check voids and returns
+against the real server:
+
+```bash
+SMOKE_BASE_URL=https://staging.example.com \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_WRITES=1 npm run smoke:void
+```
+
+You can give `SMOKE_TOKEN` (an ADMIN token) instead of the email and
+password. `SMOKE_ALLOW_WRITES=1` is required because the script records one
+purchase, one sale and one return, which can never be deleted. They end up
+voided, and the throwaway product costs and sells for 0, so revenue and
+stock totals do not change. A throwaway supplier is left behind. The script
+also sends **two voids of the same sale at the same moment** and checks
+that exactly one succeeds. It prints PASS/FAIL per check and exits 1 if any
+check fails.
 
 ## Code quality
 
