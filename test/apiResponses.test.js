@@ -293,7 +293,8 @@ test("missing records are 404 NOT_FOUND", async () => {
 });
 
 test("selling a product that does not exist is 404 NOT_FOUND", async () => {
-  overrides["product.findUnique"] = async () => null;
+  // The sale loads its products in one findMany; product 9 is not among them.
+  overrides["product.findMany"] = async () => [];
 
   const res = await request("POST", "/api/sales", {
     role: "STAFF",
@@ -306,11 +307,10 @@ test("selling a product that does not exist is 404 NOT_FOUND", async () => {
 
 // ---- 409: business rules -------------------------------------------------
 test("selling more than the stock is 409 CONFLICT", async () => {
-  overrides["product.findUnique"] = async () => ({
-    id: 1,
-    isActive: true,
-    selling_price: 500,
-  });
+  // The sale loads its products in one findMany.
+  overrides["product.findMany"] = async () => [
+    { id: 1, isActive: true, selling_price: 500 },
+  ];
   overrides["inventory.findUnique"] = async () => ({
     productId: 1,
     quantity: 2,

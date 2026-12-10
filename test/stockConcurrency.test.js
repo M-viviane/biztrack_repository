@@ -63,6 +63,11 @@ const models = (undo) => ({
       await nextTurn();
       return db.products.find((p) => p.id === where.id) ?? null;
     },
+    // Sales load every product of the sale with ONE findMany (saleService.js).
+    findMany: async ({ where }) => {
+      await nextTurn();
+      return db.products.filter((p) => where.id.in.includes(p.id));
+    },
   },
   inventory: {
     findUnique: async ({ where }) => {

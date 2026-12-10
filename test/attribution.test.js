@@ -35,6 +35,9 @@ const fakeModels = {
       isActive: true,
       selling_price: 500,
     }),
+    // Sales load every product of the sale with ONE findMany (saleService.js).
+    findMany: async ({ where }) =>
+      where.id.in.map((id) => ({ id, isActive: true, selling_price: 500, cost_price: null })),
   },
   inventory: {
     findUnique: async ({ where }) => ({

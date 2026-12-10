@@ -1,5 +1,10 @@
 const prisma = require("../config/prisma");
-const { formatMoney, sumMoney, toMoney } = require("../utils/money");
+const {
+  formatMoney,
+  lineTotal,
+  sumMoney,
+  toMoney,
+} = require("../utils/money");
 
 // Money is added with Decimal (never JS floats) and returned as a string
 // with exactly 2 decimals, e.g. "1500.00". See docs/adr/0001-money-as-decimal.md.
@@ -137,10 +142,40 @@ const getProfit = async () => {
   const revenue = moneyOrZero(revenueResult._sum.total_amount);
   const totalExpenses = moneyOrZero(expenseResult._sum.amount);
 
+  const { costOfGoodsSold, salesLinesWithoutCost } = await getCostOfGoodsSold();
+
   return {
     revenue: formatMoney(revenue),
     totalExpenses: formatMoney(totalExpenses),
     profit: formatMoney(revenue.minus(totalExpenses)),
+    // What the goods sold cost, using the cost saved with each sale line
+    // (not today's cost_price), so it does not change when prices change.
+    costOfGoodsSold: formatMoney(costOfGoodsSold),
+    grossProfit: formatMoney(revenue.minus(costOfGoodsSold)),
+    // Lines with no saved cost (sold before costs were recorded, or a
+    // product with no cost_price). They are left out of costOfGoodsSold.
+    salesLinesWithoutCost,
+  };
+};
+
+// Sum of quantity x unit_cost over all sale lines, in Decimal (exact).
+const getCostOfGoodsSold = async () => {
+  const lines = await prisma.saleItem.findMany({
+    select: {
+      quantity: true,
+      unit_cost: true,
+    },
+  });
+
+  const withCost = lines.filter(
+    (line) => line.unit_cost !== null && line.unit_cost !== undefined,
+  );
+
+  return {
+    costOfGoodsSold: sumMoney(
+      withCost.map((line) => lineTotal(line.unit_cost, line.quantity)),
+    ),
+    salesLinesWithoutCost: lines.length - withCost.length,
   };
 };
 

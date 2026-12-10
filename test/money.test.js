@@ -48,6 +48,11 @@ const fakeModels = {
       where.id in prices
         ? { id: where.id, isActive: true, selling_price: prices[where.id] }
         : null,
+    // Sales load every product of the sale with ONE findMany (saleService.js).
+    findMany: async ({ where }) =>
+      where.id.in
+        .filter((id) => id in prices)
+        .map((id) => ({ id, isActive: true, selling_price: prices[id], cost_price: null })),
   },
   inventory: {
     findUnique: async ({ where }) => ({
@@ -72,7 +77,11 @@ const fakeModels = {
     }),
     count: async () => salesRows.length,
   },
-  saleItem: { create: record("saleItem") },
+  saleItem: {
+    create: record("saleItem"),
+    // Cost of goods sold for the profit report (unit_cost saved with each line).
+    findMany: async () => [],
+  },
   purchase: { create: record("purchase") },
   purchaseItem: { create: record("purchaseItem") },
   supplier: { findUnique: async ({ where }) => ({ id: where.id }) },
@@ -161,6 +170,11 @@ const MONEY_COLUMNS = [
   ["Expense", "amount"],
 ];
 
+// Money columns added after the money migration, each by its own migration.
+const LATER_MONEY_COLUMNS = [
+  ["sale_items", "unit_cost"], // 20261208120000_sale_items_unit_cost
+];
+
 test("every money field in the schema is Decimal(12, 2)", () => {
   const schema = fs.readFileSync(
     path.join(__dirname, "..", "prisma", "schema.prisma"),
@@ -174,7 +188,10 @@ test("every money field in the schema is Decimal(12, 2)", () => {
       ),
     );
 
-  assert.equal(moneyFields.length, MONEY_COLUMNS.length);
+  assert.equal(
+    moneyFields.length,
+    MONEY_COLUMNS.length + LATER_MONEY_COLUMNS.length,
+  );
   for (const line of moneyFields) {
     assert.match(line, /\bDecimal\??\s.*@db\.Decimal\(12, 2\)/, line.trim());
   }
@@ -515,6 +532,9 @@ test("reports add money exactly and return 2-decimal strings", async () => {
     revenue: "0.30",
     totalExpenses: "0.10",
     profit: "0.20",
+    costOfGoodsSold: "0.00",
+    grossProfit: "0.30",
+    salesLinesWithoutCost: 0,
   });
 });
 
@@ -523,6 +543,9 @@ test("reports with no rows return 0.00, not null", async () => {
     revenue: "0.00",
     totalExpenses: "0.00",
     profit: "0.00",
+    costOfGoodsSold: "0.00",
+    grossProfit: "0.00",
+    salesLinesWithoutCost: 0,
   });
 });
 

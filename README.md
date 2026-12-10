@@ -127,6 +127,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
 | `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
 | `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
+| `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
 
 ## Using the API
 
@@ -254,6 +255,42 @@ curl -X POST http://localhost:5000/api/sales \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
 
+Send only `productId` and `quantity` for each item. **Prices, costs and the
+total always come from the database**: anything else in the body
+(`unitPrice`, `unit_price`, `unit_cost`, `total_amount`, `userId`, …) is
+ignored.
+
+- **The same product on two lines is merged** into one line with the total
+  quantity, and the stock is checked for that total. Together the quantities
+  must still fit the column (else **400**).
+- An unknown product is **404**; a retired product, a product with no
+  selling price, or not enough stock is **409**. Nothing is saved then.
+- **Each line keeps the cost at the time of sale** in `unit_cost` (the
+  product's `cost_price` at checkout). Changing a product's cost later does
+  not change past sales, so profit stays right. `unit_cost` is `null` when
+  the cost is not known: sales recorded before this was added, or a product
+  with no `cost_price`.
+
+```json
+{ "sale_id": 12, "product_id": 1, "quantity": 3, "unit_price": "500.00", "total_price": "1500.00", "unit_cost": "300.00" }
+```
+
+`GET /api/reports/profit` uses those saved costs (money fields are
+2-decimal strings, see below):
+
+| Field                   | Meaning                                                                 |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `revenue`               | Sum of all sale totals (unchanged)                                      |
+| `totalExpenses`         | Sum of all expenses (unchanged)                                         |
+| `profit`                | `revenue - totalExpenses` (unchanged)                                   |
+| `costOfGoodsSold`       | Sum of `quantity × unit_cost` over sale lines with a known cost (new)   |
+| `grossProfit`           | `revenue - costOfGoodsSold` (new)                                       |
+| `salesLinesWithoutCost` | Sale lines with no saved cost, left out of `costOfGoodsSold` (a count, new) |
+
+**For developers:** a sale loads all its products with one
+`findMany({ where: { id: { in: [...] } } })`. Do not look products up one
+by one in a loop.
+
 ### Money: exact, with two decimals
 
 Every price and total is stored **exactly** as `DECIMAL(12,2)` (up to
@@ -277,10 +314,10 @@ is not set is `null`.
 | Where                | Money fields                                                        |
 | -------------------- | ------------------------------------------------------------------- |
 | Products             | `cost_price`, `selling_price`                                       |
-| Sales                | `total_amount`; each of `sale_items`: `unit_price`, `total_price`   |
+| Sales                | `total_amount`; each of `sale_items`: `unit_price`, `total_price`, `unit_cost` |
 | Purchases            | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost` |
 | Expenses             | `amount`                                                            |
-| `GET /api/reports/…` | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`   |
+| `GET /api/reports/…` | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`, `costOfGoodsSold`, `grossProfit` |
 | `GET /api/dashboard` | `totalRevenue`, `totalExpenses`, `profit`                           |
 
 Show these strings as they are, or parse them with a decimal library.
@@ -648,7 +685,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js: smoke tests against a running server
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js: smoke tests against a running server
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -769,6 +806,24 @@ changed. Correct those stock levels by hand, then run
 and `npm run db:migrate` again. On a database that already has the
 `consistent_schema` migration, this migration finds the existing
 `inventory_quantity_check` and adds nothing.
+
+To check that sales keep their cost (after the `sale_items_unit_cost`
+migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_SALES=1 npm run smoke:sale-cost
+```
+
+`SMOKE_ALLOW_SALES=1` is required because it records **one sale**, and sales
+cannot be deleted. It uses a throwaway product priced 0 (revenue does not
+change) with a cost of 1 (the cost of goods sold goes up by 3). It checks
+that a sale with the same product on two lines and fake client prices is
+saved as one line of 3 with the server's total, that the line keeps
+`unit_cost` 1 after the product's cost changes to 5, that the profit report
+has the new fields, and that a retired product cannot be sold. Afterwards
+the product and category are retired.
 
 ## Code quality
 

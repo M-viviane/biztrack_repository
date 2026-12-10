@@ -13,6 +13,8 @@ let calls;
 let categories;
 
 const fakeProductModel = {
+  // Like Prisma's findMany({ where: { id: { in: [...] } } }) (used by sales).
+  findMany: async ({ where }) => products.filter((p) => where.id.in.includes(p.id)),
   // Like the real database: every condition in `where` must match
   // (e.g. id AND isActive).
   findUnique: async ({ where }) =>
