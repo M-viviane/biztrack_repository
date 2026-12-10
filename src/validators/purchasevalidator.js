@@ -1,5 +1,11 @@
 const { z } = require("zod");
-const { positiveInt, idParams, money, MONEY_PATTERN } = require("./common");
+const {
+  positiveInt,
+  idParams,
+  money,
+  MONEY_PATTERN,
+  voidSchema,
+} = require("./common");
 const {
   MONEY_MAX,
   isMoneyInRange,
@@ -59,15 +65,33 @@ const createPurchaseSchema = z.object({
 });
 
 // Only the supplier can be changed; who recorded the purchase cannot.
-const updatePurchaseSchema = z.object({
-  supplierId: positiveInt("supplierId"),
-});
+// Anything financial (items, quantities, costs, totals) or about the
+// record's state (status, void details) is refused with a 400 instead of
+// being silently dropped, so the caller knows the change did not happen:
+// money is corrected by voiding the purchase and recording a new one.
+// userId / user_id are accepted and ignored (never written), as before.
+const updatePurchaseSchema = z
+  .strictObject(
+    {
+      supplierId: positiveInt("supplierId"),
+      userId: z.unknown().optional(),
+      user_id: z.unknown().optional(),
+    },
+    {
+      error: (issue) =>
+        issue.code === "unrecognized_keys"
+          ? `Only supplierId can be changed. To correct items or amounts, void the purchase and record a new one (not allowed: ${issue.keys.join(", ")})`
+          : undefined,
+    },
+  )
+  .transform(({ supplierId }) => ({ supplierId }));
 
 // Ready to pass to validate()
 const purchaseRequests = {
   create: { body: createPurchaseSchema },
   update: { params: idParams(), body: updatePurchaseSchema },
   byId: { params: idParams() },
+  void: { params: idParams(), body: voidSchema },
 };
 
 module.exports = {

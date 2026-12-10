@@ -1,22 +1,34 @@
 const prisma = require("../config/prisma");
+const { formatMoney, sumMoney } = require("../utils/money");
 const {
-  formatMoney,
-  lineTotal,
-  sumMoney,
-  toMoney,
-} = require("../utils/money");
+  COMPLETED_SALES,
+  RETURNS_ON_COMPLETED_SALES,
+  getNetRevenue,
+  getProfitTotals,
+} = require("./salesTotals");
 
 // Money is added with Decimal (never JS floats) and returned as a string
 // with exactly 2 decimals, e.g. "1500.00". See docs/adr/0001-money-as-decimal.md.
+// Voided sales are left out of every total; returns are subtracted
+// (src/services/salesTotals.js has the one definition of each total).
 
-// Prisma's _sum is null when there are no rows.
-const moneyOrZero = (value) => toMoney(value ?? 0);
+// Calendar day in the business's time zone (YYYY-MM-DD).
+const DAY_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Kigali",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 // =========================
 // SALES SUMMARY
 // =========================
+// Only COMPLETED sales count. Returns are shown on the day they happened
+// (not the day of the original sale) and subtracted:
+// netAmount = totalAmount - returnedAmount.
 const getSalesSummary = async () => {
   const sales = await prisma.sale.findMany({
+    where: COMPLETED_SALES,
     select: {
       id: true,
       total_amount: true,
@@ -27,35 +39,69 @@ const getSalesSummary = async () => {
     },
   });
 
+  const saleReturns = await prisma.saleReturn.findMany({
+    where: RETURNS_ON_COMPLETED_SALES,
+    select: {
+      id: true,
+      total_amount: true,
+      created_at: true,
+    },
+    orderBy: {
+      created_at: "asc",
+    },
+  });
+
   const salesByDate = {};
+
+  const dayEntry = (date) => {
+    if (!salesByDate[date]) {
+      salesByDate[date] = {
+        date,
+        numberOfSales: 0,
+        amounts: [],
+        numberOfReturns: 0,
+        returnedAmounts: [],
+      };
+    }
+    return salesByDate[date];
+  };
 
   for (const sale of sales) {
     // sale_date is NOT NULL (defaults to now()).
-    const date = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Africa/Kigali",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(sale.sale_date);
-
-    if (!salesByDate[date]) {
-      salesByDate[date] = { date, numberOfSales: 0, amounts: [] };
-    }
-
-    salesByDate[date].numberOfSales += 1;
-    salesByDate[date].amounts.push(sale.total_amount);
+    const entry = dayEntry(DAY_FORMAT.format(sale.sale_date));
+    entry.numberOfSales += 1;
+    entry.amounts.push(sale.total_amount);
   }
 
+  for (const saleReturn of saleReturns) {
+    const entry = dayEntry(DAY_FORMAT.format(saleReturn.created_at));
+    entry.numberOfReturns += 1;
+    entry.returnedAmounts.push(saleReturn.total_amount);
+  }
+
+  const totalSales = sumMoney(sales.map((sale) => sale.total_amount));
+  const totalReturns = sumMoney(saleReturns.map((r) => r.total_amount));
+
   return {
-    totalSales: formatMoney(sumMoney(sales.map((sale) => sale.total_amount))),
+    totalSales: formatMoney(totalSales),
+    totalReturns: formatMoney(totalReturns),
+    netSales: formatMoney(totalSales.minus(totalReturns)),
     numberOfSales: sales.length,
-    salesByDate: Object.values(salesByDate).map(
-      ({ date, numberOfSales, amounts }) => ({
-        date,
-        numberOfSales,
-        totalAmount: formatMoney(sumMoney(amounts)),
+    numberOfReturns: saleReturns.length,
+    salesByDate: Object.values(salesByDate)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(({ date, numberOfSales, amounts, numberOfReturns, returnedAmounts }) => {
+        const totalAmount = sumMoney(amounts);
+        const returnedAmount = sumMoney(returnedAmounts);
+        return {
+          date,
+          numberOfSales,
+          totalAmount: formatMoney(totalAmount),
+          numberOfReturns,
+          returnedAmount: formatMoney(returnedAmount),
+          netAmount: formatMoney(totalAmount.minus(returnedAmount)),
+        };
       }),
-    ),
   };
 };
 
@@ -111,71 +157,38 @@ const getExpenseSummary = async () => {
 // =========================
 // REVENUE
 // =========================
+// revenue = COMPLETED sales - their returns.
 const getRevenue = async () => {
-  const result = await prisma.sale.aggregate({
-    _sum: {
-      total_amount: true,
-    },
-  });
+  const { revenue, grossSales, returns } = await getNetRevenue();
 
   return {
-    revenue: formatMoney(moneyOrZero(result._sum.total_amount)),
+    revenue: formatMoney(revenue),
+    grossSales: formatMoney(grossSales),
+    returns: formatMoney(returns),
   };
 };
 
 // =========================
 // PROFIT
 // =========================
+// profit = revenue - costOfGoodsSold - totalExpenses (salesTotals.js).
 const getProfit = async () => {
-  const revenueResult = await prisma.sale.aggregate({
-    _sum: {
-      total_amount: true,
-    },
-  });
-
-  const expenseResult = await prisma.expense.aggregate({
-    _sum: {
-      amount: true,
-    },
-  });
-
-  const revenue = moneyOrZero(revenueResult._sum.total_amount);
-  const totalExpenses = moneyOrZero(expenseResult._sum.amount);
-
-  const { costOfGoodsSold, salesLinesWithoutCost } = await getCostOfGoodsSold();
+  const totals = await getProfitTotals();
 
   return {
-    revenue: formatMoney(revenue),
-    totalExpenses: formatMoney(totalExpenses),
-    profit: formatMoney(revenue.minus(totalExpenses)),
-    // What the goods sold cost, using the cost saved with each sale line
-    // (not today's cost_price), so it does not change when prices change.
-    costOfGoodsSold: formatMoney(costOfGoodsSold),
-    grossProfit: formatMoney(revenue.minus(costOfGoodsSold)),
+    revenue: formatMoney(totals.revenue),
+    grossSales: formatMoney(totals.grossSales),
+    returns: formatMoney(totals.returns),
+    totalExpenses: formatMoney(totals.totalExpenses),
+    profit: formatMoney(totals.profit),
+    // What the goods that stayed sold cost, using the cost saved with each
+    // sale line (not today's cost_price), so it does not change when prices
+    // change. Returned units and voided sales are not a cost.
+    costOfGoodsSold: formatMoney(totals.costOfGoodsSold),
+    grossProfit: formatMoney(totals.grossProfit),
     // Lines with no saved cost (sold before costs were recorded, or a
     // product with no cost_price). They are left out of costOfGoodsSold.
-    salesLinesWithoutCost,
-  };
-};
-
-// Sum of quantity x unit_cost over all sale lines, in Decimal (exact).
-const getCostOfGoodsSold = async () => {
-  const lines = await prisma.saleItem.findMany({
-    select: {
-      quantity: true,
-      unit_cost: true,
-    },
-  });
-
-  const withCost = lines.filter(
-    (line) => line.unit_cost !== null && line.unit_cost !== undefined,
-  );
-
-  return {
-    costOfGoodsSold: sumMoney(
-      withCost.map((line) => lineTotal(line.unit_cost, line.quantity)),
-    ),
-    salesLinesWithoutCost: lines.length - withCost.length,
+    salesLinesWithoutCost: totals.salesLinesWithoutCost,
   };
 };
 

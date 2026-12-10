@@ -45,8 +45,17 @@ const fakePrisma = {
     },
   },
   sale: {
-    count: async () => 0,
+    count: async (args = {}) => {
+      queries.saleCount = args;
+      return 0;
+    },
     aggregate: async () => ({ _sum: { total_amount: 0 } }),
+  },
+  saleReturn: {
+    aggregate: async () => ({ _sum: { total_amount: 0 } }),
+  },
+  saleItem: {
+    findMany: async () => [],
   },
   expense: {
     aggregate: async () => ({ _sum: { amount: 0 } }),
@@ -91,13 +100,25 @@ test("money totals are 2-decimal strings", async () => {
 
   assert.equal(dashboard.totalRevenue, "0.00");
   assert.equal(dashboard.totalExpenses, "0.00");
+  assert.equal(dashboard.costOfGoodsSold, "0.00");
+  assert.equal(dashboard.grossProfit, "0.00");
   assert.equal(dashboard.profit, "0.00");
 });
 
+test("voided sales are not counted in totalSales", async () => {
+  await dashboardService.getDashboard();
+
+  assert.deepEqual(queries.saleCount, { where: { status: "COMPLETED" } });
+});
+
+// The fields it always had, plus costOfGoodsSold and grossProfit
+// (void_and_partial_returns: profit = grossProfit - expenses).
 test("the dashboard response keeps the same fields", async () => {
   const dashboard = await dashboardService.getDashboard();
 
   assert.deepEqual(Object.keys(dashboard).sort(), [
+    "costOfGoodsSold",
+    "grossProfit",
     "highStockProducts",
     "lowStockProducts",
     "profit",

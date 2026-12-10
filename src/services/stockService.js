@@ -34,11 +34,16 @@ const takeStock = async (db, { productId, quantity }) => {
   const inventory = await db.inventory.findUnique({ where: { productId } });
 
   if (!inventory) {
-    throw new ConflictError(`Inventory not found for product ${productId}`);
+    throw new ConflictError(`Inventory not found for product ${productId}`, {
+      productId,
+      required: quantity,
+      available: 0,
+    });
   }
 
   throw new ConflictError(
     `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`,
+    { productId, required: quantity, available: inventory.quantity },
   );
 };
 

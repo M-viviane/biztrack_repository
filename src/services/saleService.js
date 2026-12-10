@@ -9,6 +9,59 @@ const {
   toMoneyOrNull,
 } = require("../utils/money");
 const { takeStockForLines } = require("./stockService");
+const { lockSale } = require("./recordLocks");
+
+// What a sale looks like in every read: its lines, its returns and who
+// voided it (only id and name, never the password hash).
+const SALE_INCLUDE = {
+  sale_items: {
+    include: {
+      product: true,
+    },
+  },
+  sale_returns: {
+    include: {
+      sale_return_items: true,
+    },
+    orderBy: {
+      id: "asc",
+    },
+  },
+  voidedBy: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+};
+
+// Puts units back into stock and records the IN movement for the user who
+// did it. Adding stock can never break the quantity >= 0 CHECK, so a plain
+// increment is safe here; taking stock goes through stockService.js.
+const restock = async (tx, { productId, quantity, reference, userId }) => {
+  await tx.inventory.upsert({
+    where: { productId },
+    update: {
+      quantity: {
+        increment: quantity,
+      },
+    },
+    create: {
+      productId,
+      quantity,
+    },
+  });
+
+  await tx.inventoryMovement.create({
+    data: {
+      productId,
+      quantity,
+      type: "IN",
+      reference,
+      userId,
+    },
+  });
+};
 
 // Merges lines for the same product into one line with the total quantity,
 // keeping the order in which each product first appears.
@@ -135,17 +188,174 @@ const createSale = async ({ userId, items }) => {
 };
 
 // =========================
-// GET ALL SALES
+// VOID SALE
 // =========================
-const getSales = async () => {
-  return await prisma.sale.findMany({
-    include: {
-      sale_items: {
-        include: {
-          product: true,
+// A wrong sale is never deleted. It is marked VOIDED (who, when, why) and
+// every unit still out with the customer goes back into stock with an IN
+// movement. Units already brought back by a partial return were restocked
+// then, so they are not added twice. All of it happens in one transaction:
+// either everything is reversed or nothing is.
+// reason is already trimmed and checked by Zod.
+const voidSale = async ({ saleId, userId, reason }) => {
+  const voidedBy = requireUserId(userId, "void a sale");
+  const id = Number(saleId);
+
+  return await prisma.$transaction(async (tx) => {
+    // 404 if missing; otherwise waits for any other void/return on this
+    // sale to finish, then reads its result.
+    await lockSale(tx, id);
+
+    const sale = await tx.sale.findUnique({
+      where: { id },
+      include: { sale_items: true },
+    });
+
+    if (sale.status === "VOIDED") {
+      throw new ConflictError(`Sale ${id} is already voided`);
+    }
+
+    for (const line of sale.sale_items) {
+      const stillOut = line.quantity - line.returned_quantity;
+
+      if (stillOut > 0) {
+        await restock(tx, {
+          productId: line.product_id,
+          quantity: stillOut,
+          reference: `SALE-${id}-VOID`,
+          userId: voidedBy,
+        });
+      }
+    }
+
+    return await tx.sale.update({
+      where: { id },
+      data: {
+        status: "VOIDED",
+        voided_by: voidedBy,
+        voided_at: new Date(),
+        void_reason: reason,
+      },
+      include: SALE_INCLUDE,
+    });
+  });
+};
+
+// =========================
+// PARTIAL RETURN
+// =========================
+// Some units of some lines come back. The sale stays COMPLETED; the return
+// is stored with its refund (quantity x the price the line was sold at,
+// never a price from the client), which the reports subtract from revenue,
+// and the units go back into stock with IN movements.
+//
+// items: [{ saleItemId, quantity }] already checked by Zod. Lines are
+// named by sale line id (not product id) so each refund uses that line's
+// own price and cost.
+const createSaleReturn = async ({ saleId, userId, reason, items }) => {
+  const recordedBy = requireUserId(userId, "record a return");
+  const id = Number(saleId);
+
+  // The same line twice in one request counts as one line, so the check
+  // below covers the total asked for.
+  const quantities = new Map();
+  for (const item of items) {
+    const lineId = Number(item.saleItemId);
+    quantities.set(lineId, (quantities.get(lineId) ?? 0) + Number(item.quantity));
+  }
+
+  return await prisma.$transaction(async (tx) => {
+    // 404 if missing; otherwise waits for any other void/return on this
+    // sale, so two returns can never bring back more than was sold.
+    await lockSale(tx, id);
+
+    const sale = await tx.sale.findUnique({
+      where: { id },
+      include: { sale_items: true },
+    });
+
+    if (sale.status !== "COMPLETED") {
+      throw new ConflictError(
+        `Sale ${id} is voided; its stock was already reversed`,
+      );
+    }
+
+    const linesById = new Map(sale.sale_items.map((line) => [line.id, line]));
+    const returnLines = [];
+
+    for (const [lineId, quantity] of quantities) {
+      const line = linesById.get(lineId);
+
+      if (!line) {
+        throw new NotFoundError(`Sale line ${lineId} is not part of sale ${id}`);
+      }
+
+      const returnable = line.quantity - line.returned_quantity;
+
+      if (quantity > returnable) {
+        throw new ConflictError(
+          `Only ${returnable} unit(s) of sale line ${lineId} can still be returned`,
+          { saleItemId: lineId, requested: quantity, returnable },
+        );
+      }
+
+      const unitPrice = toMoney(line.unit_price);
+
+      returnLines.push({
+        sale_item_id: lineId,
+        product_id: line.product_id,
+        quantity,
+        unit_price: unitPrice,
+        total_price: lineTotal(unitPrice, quantity),
+      });
+    }
+
+    // Never more than the sale total, which already fits DECIMAL(12,2).
+    const totalAmount = sumMoney(returnLines.map((line) => line.total_price));
+
+    const saleReturn = await tx.saleReturn.create({
+      data: {
+        sale_id: id,
+        user_id: recordedBy,
+        reason,
+        total_amount: totalAmount,
+        sale_return_items: {
+          create: returnLines,
         },
       },
-    },
+      include: {
+        sale_return_items: true,
+      },
+    });
+
+    for (const line of returnLines) {
+      await tx.saleItem.update({
+        where: { id: line.sale_item_id },
+        data: {
+          returned_quantity: {
+            increment: line.quantity,
+          },
+        },
+      });
+
+      await restock(tx, {
+        productId: line.product_id,
+        quantity: line.quantity,
+        reference: `SALE-${id}-RETURN-${saleReturn.id}`,
+        userId: recordedBy,
+      });
+    }
+
+    return saleReturn;
+  });
+};
+
+// =========================
+// GET ALL SALES
+// =========================
+// Voided sales are listed too (with status VOIDED): nothing disappears.
+const getSales = async () => {
+  return await prisma.sale.findMany({
+    include: SALE_INCLUDE,
     orderBy: {
       id: "desc",
     },
@@ -160,13 +370,7 @@ const getSaleById = async (id) => {
     where: {
       id: Number(id),
     },
-    include: {
-      sale_items: {
-        include: {
-          product: true,
-        },
-      },
-    },
+    include: SALE_INCLUDE,
   });
 
   if (!sale) {
@@ -181,6 +385,8 @@ const getSaleById = async (id) => {
 // =========================
 module.exports = {
   createSale,
+  voidSale,
+  createSaleReturn,
   getSales,
   getSaleById,
 };

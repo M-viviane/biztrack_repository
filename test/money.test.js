@@ -82,6 +82,11 @@ const fakeModels = {
     // Cost of goods sold for the profit report (unit_cost saved with each line).
     findMany: async () => [],
   },
+  // Partial returns: none in these tests.
+  saleReturn: {
+    findMany: async () => [],
+    aggregate: async () => ({ _sum: { total_amount: null } }),
+  },
   purchase: { create: record("purchase") },
   purchaseItem: { create: record("purchaseItem") },
   supplier: { findUnique: async ({ where }) => ({ id: where.id }) },
@@ -173,6 +178,10 @@ const MONEY_COLUMNS = [
 // Money columns added after the money migration, each by its own migration.
 const LATER_MONEY_COLUMNS = [
   ["sale_items", "unit_cost"], // 20261208120000_sale_items_unit_cost
+  // 20261208140000_void_and_partial_returns
+  ["sale_returns", "total_amount"],
+  ["sale_return_items", "unit_price"],
+  ["sale_return_items", "total_price"],
 ];
 
 test("every money field in the schema is Decimal(12, 2)", () => {
@@ -520,16 +529,29 @@ test("reports add money exactly and return 2-decimal strings", async () => {
   const summary = await reportService.getSalesSummary();
   assert.equal(summary.totalSales, "0.30");
   assert.deepEqual(summary.salesByDate, [
-    { date: "2026-12-01", numberOfSales: 2, totalAmount: "0.30" },
+    {
+      date: "2026-12-01",
+      numberOfSales: 2,
+      totalAmount: "0.30",
+      numberOfReturns: 0,
+      returnedAmount: "0.00",
+      netAmount: "0.30",
+    },
   ]);
 
   const expenses = await reportService.getExpenseSummary();
   assert.equal(expenses.totalExpenses, "0.10");
   assert.equal(expenses.expensesByCategory[0].totalAmount, "0.10");
 
-  assert.deepEqual(await reportService.getRevenue(), { revenue: "0.30" });
+  assert.deepEqual(await reportService.getRevenue(), {
+    revenue: "0.30",
+    grossSales: "0.30",
+    returns: "0.00",
+  });
   assert.deepEqual(await reportService.getProfit(), {
     revenue: "0.30",
+    grossSales: "0.30",
+    returns: "0.00",
     totalExpenses: "0.10",
     profit: "0.20",
     costOfGoodsSold: "0.00",
@@ -541,6 +563,8 @@ test("reports add money exactly and return 2-decimal strings", async () => {
 test("reports with no rows return 0.00, not null", async () => {
   assert.deepEqual(await reportService.getProfit(), {
     revenue: "0.00",
+    grossSales: "0.00",
+    returns: "0.00",
     totalExpenses: "0.00",
     profit: "0.00",
     costOfGoodsSold: "0.00",

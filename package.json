@@ -15,7 +15,8 @@
     "smoke:money": "node scripts/smoke-money.js",
     "smoke:schema": "node scripts/smoke-schema.js",
     "smoke:stock": "node scripts/smoke-stock.js",
-    "smoke:sale-cost": "node scripts/smoke-sale-cost.js"
+    "smoke:sale-cost": "node scripts/smoke-sale-cost.js",
+    "smoke:void": "node scripts/smoke-void.js"
   },
   "keywords": [],
   "author": "",

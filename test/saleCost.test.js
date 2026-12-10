@@ -68,7 +68,16 @@ const models = {
       db.saleItems.push(data);
       return data;
     },
-    findMany: async () => db.saleItems.map(({ quantity, unit_cost }) => ({ quantity, unit_cost })),
+    findMany: async () =>
+      db.saleItems.map(({ quantity, unit_cost, returned_quantity = 0 }) => ({
+        quantity,
+        unit_cost,
+        returned_quantity,
+      })),
+  },
+  // No returns in these tests (test/voidAndReturns.test.js covers them).
+  saleReturn: {
+    aggregate: async () => ({ _sum: { total_amount: null } }),
   },
   inventoryMovement: { create: async ({ data }) => data },
   expense: {
@@ -317,8 +326,11 @@ test("the profit report uses the cost saved with each sale, not today's cost", a
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.data, {
     revenue: "1100.00",
+    grossSales: "1100.00",
+    returns: "0.00",
     totalExpenses: "100.00",
-    profit: "1000.00",
+    // revenue - cost of goods sold - expenses: 1100 - 600 - 100
+    profit: "400.00",
     costOfGoodsSold: "600.00",
     grossProfit: "500.00",
     salesLinesWithoutCost: 1,

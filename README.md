@@ -128,6 +128,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
 | `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
 | `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
+| `npm run smoke:void`     | Smoke-test voids and returns on a running server (see Testing)     |
 
 ## Using the API
 
@@ -278,14 +279,20 @@ ignored.
 `GET /api/reports/profit` uses those saved costs (money fields are
 2-decimal strings, see below):
 
-| Field                   | Meaning                                                                 |
-| ----------------------- | ----------------------------------------------------------------------- |
-| `revenue`               | Sum of all sale totals (unchanged)                                      |
-| `totalExpenses`         | Sum of all expenses (unchanged)                                         |
-| `profit`                | `revenue - totalExpenses` (unchanged)                                   |
-| `costOfGoodsSold`       | Sum of `quantity × unit_cost` over sale lines with a known cost (new)   |
-| `grossProfit`           | `revenue - costOfGoodsSold` (new)                                       |
-| `salesLinesWithoutCost` | Sale lines with no saved cost, left out of `costOfGoodsSold` (a count, new) |
+| Field                   | Meaning                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `grossSales`            | Sum of the totals of `COMPLETED` sales (voided sales are left out)                       |
+| `returns`               | Refunds of partial returns on those sales                                                |
+| `revenue`               | `grossSales - returns`                                                                   |
+| `totalExpenses`         | Sum of all expenses                                                                      |
+| `costOfGoodsSold`       | Sum of `(quantity - returned_quantity) × unit_cost` over lines of completed sales with a known cost |
+| `grossProfit`           | `revenue - costOfGoodsSold`                                                              |
+| `profit`                | `grossProfit - totalExpenses` (= revenue − cost of goods sold − expenses)                |
+| `salesLinesWithoutCost` | Lines of completed sales, not fully returned, with no saved cost; left out of `costOfGoodsSold` (a count) |
+
+`profit` used to be `revenue - totalExpenses`. Since the voids and returns
+change it also subtracts the cost of goods sold, so it is the real net
+profit. The dashboard uses the same numbers (`src/services/salesTotals.js`).
 
 **For developers:** a sale loads all its products with one
 `findMany({ where: { id: { in: [...] } } })`. Do not look products up one
@@ -315,10 +322,11 @@ is not set is `null`.
 | -------------------- | ------------------------------------------------------------------- |
 | Products             | `cost_price`, `selling_price`                                       |
 | Sales                | `total_amount`; each of `sale_items`: `unit_price`, `total_price`, `unit_cost` |
+| Sale returns         | `total_amount`; each of `sale_return_items`: `unit_price`, `total_price` |
 | Purchases            | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost` |
 | Expenses             | `amount`                                                            |
-| `GET /api/reports/…` | `totalSales`, `totalAmount`, `totalExpenses`, `revenue`, `profit`, `costOfGoodsSold`, `grossProfit` |
-| `GET /api/dashboard` | `totalRevenue`, `totalExpenses`, `profit`                           |
+| `GET /api/reports/…` | `totalSales`, `totalReturns`, `netSales`, `totalAmount`, `returnedAmount`, `netAmount`, `totalExpenses`, `revenue`, `grossSales`, `returns`, `profit`, `costOfGoodsSold`, `grossProfit` |
+| `GET /api/dashboard` | `totalRevenue`, `totalExpenses`, `costOfGoodsSold`, `grossProfit`, `profit` |
 
 Show these strings as they are, or parse them with a decimal library.
 Do not turn them into JavaScript numbers to add them up.
@@ -419,11 +427,15 @@ ignored, so nobody can record something in another person's name.
 | Purchase (`POST /api/purchase`)          | `purchases.user_id`           | the token     |
 | Stock in / out (`POST /api/inventory/…`) | `inventory_movements.user_id` | the token     |
 | Stock moved by a sale or purchase        | `inventory_movements.user_id` | same as above |
+| Void of a sale or purchase               | `voided_by` and the movements' `user_id` | the token |
+| Partial return of a sale                 | `sale_returns.user_id` and the movements' `user_id` | the token |
 
 - `POST /api/purchase` takes `{ "supplierId": 1, "items": [...] }`; it no
   longer needs a `userId`.
 - `PUT /api/purchase/:id` can only change the supplier
-  (`{ "supplierId": 2 }`). Who recorded the purchase never changes.
+  (`{ "supplierId": 2 }`). Who recorded the purchase never changes (a
+  `userId` in the body is ignored). Money, items, status or void fields get
+  **400** (see [Correcting mistakes](#correcting-mistakes-voids-and-returns)).
 - `GET /api/inventory/movements` shows who moved the stock as
   `"user": { "id": 7, "name": "Ama" }`. Movements recorded before this
   feature have `"user": null`.
@@ -458,6 +470,94 @@ through `src/services/stockService.js`:
   can never deadlock each other.
 - Pass `tx` (the transaction) as `db`, so the stock and the records that go
   with it are saved together.
+- Voiding a purchase takes its stock back out with `takeStockForLines` too.
+
+### Correcting mistakes: voids and returns
+
+Sales and purchases are **never deleted, and their money is never edited**.
+A mistake is corrected with a visible reversal, so the books always balance
+and the history stays complete.
+
+Every sale and purchase has a `status`:
+
+| Field         | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `status`      | `COMPLETED` (normal) or `VOIDED` (cancelled, kept for history) |
+| `voided_by`   | Id of the user who voided it (taken from the token)            |
+| `voided_at`   | When it was voided (set by the server)                         |
+| `void_reason` | Why (not blank, at most 500 characters; stored trimmed)        |
+
+The database refuses a `VOIDED` row without all three details, and a
+`COMPLETED` row with any of them. Clients can never set these fields
+directly: they are stripped from void bodies and refused by `PUT`.
+
+**Void a sale or a purchase** (ADMIN, MANAGER):
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/void \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Rang up the wrong customer"}'
+```
+
+`POST /api/purchase/:id/void` works the same way. Each runs in **one
+transaction** that first locks the sale or purchase row:
+
+- **Sale:** every unit still with the customer (`quantity - returned_quantity`
+  per line) goes back into stock with an `IN` movement (reference
+  `SALE-<id>-VOID`). Units already returned are not added twice.
+- **Purchase:** the stock it added is taken back out with the atomic stock
+  helper, and one `OUT` movement per product (reference
+  `PURCHASE-<id>-VOID`). If some of that stock has already been sold, the
+  void is refused with **409** and nothing changes, for any product:
+
+  ```json
+  { "error": { "code": "CONFLICT", "message": "Cannot void purchase 7: insufficient stock for product 3 (required 10, available 6)", "details": { "productId": 3, "required": 10, "available": 6 } } }
+  ```
+
+- An unknown id is **404**. Voiding twice is **409**. A voided purchase
+  cannot be edited (**409**), and a voided sale cannot take returns (**409**).
+- Voided records stay in `GET` lists, with `status`, `void_reason` and
+  `voidedBy: { id, name }`. Reports and the dashboard leave them out.
+
+**Partial return of a sale** (ADMIN, MANAGER): some units come back, and the
+sale stays `COMPLETED`.
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/returns \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Damaged in the box","items":[{"saleItemId":31,"quantity":1}]}'
+```
+
+- Lines are named by **sale line id** (`sale_items[].id` from
+  `GET /api/sales/:id`). The same line twice in one request is added up.
+- The refund is the quantity times the price the line was sold at
+  (Decimal, exact). Prices or totals sent by the client are ignored.
+- You cannot return more than is left on a line, counting earlier returns
+  (**409**, `details` gives `saleItemId`, `requested` and `returnable`). A
+  line from another sale is **404**.
+- The units go back into stock with `IN` movements (reference
+  `SALE-<id>-RETURN-<returnId>`). Each line's `returned_quantity` goes up,
+  and the return appears under `sale_returns` on the sale. The sale and its
+  lines are never rewritten.
+
+**No deletes:** `DELETE /api/purchase/:id` and `DELETE /api/sales/:id`
+answer **405** `METHOD_NOT_ALLOWED` and point to `/void`.
+
+**Reports:** revenue counts only `COMPLETED` sales, minus the refunds of
+their returns; cost of goods sold leaves out voided sales and returned
+units (see the profit table above). `GET /api/reports/revenue` returns
+`revenue` (net), `grossSales` and `returns`. `/sales-summary` adds
+`totalReturns`, `netSales` and `numberOfReturns`, and each day adds
+`numberOfReturns`, `returnedAmount` and `netAmount`; returns are counted on
+the day they happen (Africa/Kigali). The dashboard's `totalSales`,
+`totalRevenue`, `costOfGoodsSold`, `grossProfit` and `profit` follow the
+same rules.
+
+**For developers:** voids and returns lock the sale or purchase row
+(`SELECT ... FOR UPDATE`, in `src/services/recordLocks.js`) before they read
+it. Two at once on the same record therefore run one after the other, and
+stock is never reversed twice. Use `src/services/salesTotals.js` for any
+new revenue, cost or profit figure, so reports and the dashboard agree.
 
 ### Endpoints and who can call them
 
@@ -494,11 +594,15 @@ through `src/services/stockService.js`:
 | GET    | `/api/purchase`                               | Everyone                                            |
 | GET    | `/api/purchase/:id`                           | Everyone                                            |
 | POST   | `/api/purchase`                               | ADMIN, MANAGER                                      |
-| PUT    | `/api/purchase/:id`                           | ADMIN, MANAGER                                      |
-| DELETE | `/api/purchase/:id`                           | ADMIN                                               |
+| PUT    | `/api/purchase/:id` (supplier only)           | ADMIN, MANAGER                                      |
+| POST   | `/api/purchase/:id/void`                      | ADMIN, MANAGER                                      |
+| DELETE | `/api/purchase/:id` (always 405: void instead) | Any logged-in user                                 |
 | GET    | `/api/sales`                                  | Everyone                                            |
 | GET    | `/api/sales/:id`                              | Everyone                                            |
 | POST   | `/api/sales`                                  | Everyone                                            |
+| POST   | `/api/sales/:id/void`                         | ADMIN, MANAGER                                      |
+| POST   | `/api/sales/:id/returns`                      | ADMIN, MANAGER                                      |
+| DELETE | `/api/sales/:id` (always 405: void instead)   | Any logged-in user                                  |
 | GET    | `/api/expenses`                               | ADMIN, MANAGER                                      |
 | GET    | `/api/expenses/:id`                           | ADMIN, MANAGER                                      |
 | POST   | `/api/expenses`                               | ADMIN, MANAGER                                      |
@@ -576,7 +680,8 @@ A failed response always has the same shape:
 | 403    | `FORBIDDEN`                | Your role is not allowed                                                                                                     |
 | 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first                                                           |
 | 404    | `NOT_FOUND`                | Record or route does not exist (also Prisma `P2025`)                                                                         |
-| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email, SKU or category name), retired product, not enough stock, a database CHECK rule |
+| 405    | `METHOD_NOT_ALLOWED`       | `DELETE` on a sale or purchase (void it instead)                                                                             |
+| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email, SKU or category name), retired product, not enough stock, already voided, nothing left to return, a database CHECK rule |
 | 500    | `INTERNAL_ERROR`           | Unexpected error; the message is always generic                                                                              |
 
 `details` is `null` when there is nothing more to say. When
@@ -601,7 +706,9 @@ controller, so services only ever receive valid data.
   (`"12"`) are turned into numbers, and text is trimmed.
 - **Unknown fields are dropped.** For example `isActive` on a product,
   `password` or `isActive` when an admin creates a user, and `userId` on a
-  sale are ignored, not saved.
+  sale are ignored, not saved. The exception is `PUT /api/purchase/:id`: a
+  field it cannot change (items, amounts, status, void details) gets
+  **400**, so a money correction is never silently ignored.
 - All problems are reported at once. Each entry in `details` says where it
   is (`params`, `query` or `body`), which field, and what is wrong.
 
@@ -685,7 +792,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js: smoke tests against a running server
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js: smoke tests against a running server
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -824,6 +931,26 @@ saved as one line of 3 with the server's total, that the line keeps
 `unit_cost` 1 after the product's cost changes to 5, that the profit report
 has the new fields, and that a retired product cannot be sold. Afterwards
 the product and category are retired.
+
+To check voids and returns (after the `void_and_partial_returns`
+migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_WRITES=1 npm run smoke:void
+```
+
+`SMOKE_ALLOW_WRITES=1` is required because the script records one
+purchase, one sale and one return, which can never be deleted. They end up
+voided, and the throwaway product costs and sells for 0, so revenue and
+stock totals do not change. A throwaway supplier is left behind. It checks
+that the purchase cannot be voided while part of its stock is sold, that a
+partial return puts stock back and over-returning is 409, that **two voids
+of the same sale sent at the same moment** give exactly one 200 and one
+409 (stock goes back once), that DELETE is 405 and a money edit is 400,
+that every stock change left a matching movement, and that revenue is
+unchanged.
 
 ## Code quality
 

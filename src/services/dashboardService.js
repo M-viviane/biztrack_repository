@@ -1,7 +1,9 @@
 const prisma = require("../config/prisma");
-const { formatMoney, toMoney } = require("../utils/money");
+const { formatMoney } = require("../utils/money");
+const { COMPLETED_SALES, getProfitTotals } = require("./salesTotals");
 
 // Money totals are Decimal (never JS floats), returned as "1500.00".
+// They come from salesTotals.js, so they always match the profit report.
 
 const getDashboard = async () => {
   // Total products (retired products are not counted)
@@ -11,29 +13,14 @@ const getDashboard = async () => {
     },
   });
 
-  // Total sales
-  const totalSales = await prisma.sale.count();
-
-  // Total revenue
-  const revenueResult = await prisma.sale.aggregate({
-    _sum: {
-      total_amount: true,
-    },
+  // Total sales (voided sales are kept but not counted)
+  const totalSales = await prisma.sale.count({
+    where: COMPLETED_SALES,
   });
 
-  const totalRevenue = toMoney(revenueResult._sum.total_amount ?? 0);
-
-  // Total expenses
-  const expenseResult = await prisma.expense.aggregate({
-    _sum: {
-      amount: true,
-    },
-  });
-
-  const totalExpenses = toMoney(expenseResult._sum.amount ?? 0);
-
-  // Profit
-  const profit = totalRevenue.minus(totalExpenses);
+  // Revenue (completed sales minus returns), expenses, cost of goods sold,
+  // gross profit and profit (= gross profit - expenses).
+  const totals = await getProfitTotals();
 
   // Get inventory records of active products only, so retired products
   // do not add to stock totals or trigger low-stock alerts
@@ -66,9 +53,11 @@ const getDashboard = async () => {
   return {
     totalProducts,
     totalSales,
-    totalRevenue: formatMoney(totalRevenue),
-    totalExpenses: formatMoney(totalExpenses),
-    profit: formatMoney(profit),
+    totalRevenue: formatMoney(totals.revenue),
+    totalExpenses: formatMoney(totals.totalExpenses),
+    costOfGoodsSold: formatMoney(totals.costOfGoodsSold),
+    grossProfit: formatMoney(totals.grossProfit),
+    profit: formatMoney(totals.profit),
     totalStock,
     lowStockProducts,
     highStockProducts,

@@ -31,6 +31,15 @@ const CHECK_MESSAGES = {
   purchase_items_quantity_check: "Quantity must be greater than 0",
   sale_items_quantity_check: "Quantity must be greater than 0",
   expenses_amount_check: "Expense amount must be greater than 0",
+  // 20261208140000_void_and_partial_returns
+  sale_items_returned_quantity_check:
+    "Cannot return more units than were sold on this sale line",
+  sale_return_items_quantity_check: "Quantity must be greater than 0",
+  sales_void_details_check:
+    "A voided sale needs who voided it, when and why; a completed sale has none",
+  purchases_void_details_check:
+    "A voided purchase needs who voided it, when and why; a completed purchase has none",
+  sale_returns_reason_check: "A return needs a reason",
 };
 const DEFAULT_CHECK_MESSAGE = "Amounts cannot be negative";
 

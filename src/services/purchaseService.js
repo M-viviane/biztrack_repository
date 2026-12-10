@@ -11,6 +11,42 @@ const {
   sumMoney,
   toMoney,
 } = require("../utils/money");
+const { takeStockForLines } = require("./stockService");
+const { lockPurchase } = require("./recordLocks");
+
+// The recording user, without the password hash.
+const USER_SUMMARY = {
+  select: {
+    id: true,
+    name: true,
+    email: true,
+    role_id: true,
+    roles: {
+      select: {
+        id: true,
+        name: true,
+      },
+    },
+  },
+};
+
+// What a purchase looks like in every read: supplier, recording user,
+// lines and who voided it (id and name only).
+const PURCHASE_INCLUDE = {
+  suppliers: true,
+  users: USER_SUMMARY,
+  purchase_items: {
+    include: {
+      product: true,
+    },
+  },
+  voidedBy: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+};
 
 // ======================================
 // CREATE PURCHASE
@@ -147,30 +183,10 @@ const createPurchase = async ({ supplierId, userId, items }) => {
 // ======================================
 // GET ALL PURCHASES
 // ======================================
+// Voided purchases are listed too (with status VOIDED): nothing disappears.
 const getPurchases = async () => {
   return await prisma.purchase.findMany({
-    include: {
-      suppliers: true,
-      users: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role_id: true,
-          roles: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-      },
-      purchase_items: {
-        include: {
-          product: true,
-        },
-      },
-    },
+    include: PURCHASE_INCLUDE,
     orderBy: {
       id: "asc",
     },
@@ -187,28 +203,7 @@ const getPurchaseById = async (id) => {
     where: {
       id: purchaseId,
     },
-    include: {
-      suppliers: true,
-      users: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role_id: true,
-          roles: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-      },
-      purchase_items: {
-        include: {
-          product: true,
-        },
-      },
-    },
+    include: PURCHASE_INCLUDE,
   });
 
   if (!purchase) {
@@ -223,6 +218,9 @@ const getPurchaseById = async (id) => {
 // ======================================
 // Only the supplier can be changed. The user who recorded the purchase
 // never changes, so the record stays attributed to whoever made it.
+// Items, quantities, costs, totals, status and void details cannot be
+// changed (the validator refuses them): a wrong amount is corrected by
+// voiding the purchase and recording a new one, so the books show both.
 const updatePurchase = async (id, data) => {
   const purchaseId = Number(id);
 
@@ -234,6 +232,12 @@ const updatePurchase = async (id, data) => {
     throw new NotFoundError("Purchase not found");
   }
 
+  if (purchase.status === "VOIDED") {
+    throw new ConflictError(
+      `Purchase ${purchaseId} is voided and cannot be changed`,
+    );
+  }
+
   // Verify the supplier exists
   const supplier = await prisma.supplier.findUnique({
     where: { id: Number(data.supplierId) },
@@ -243,54 +247,96 @@ const updatePurchase = async (id, data) => {
     throw new NotFoundError("Supplier not found");
   }
 
+  // The status is part of the WHERE: a void that lands between the read
+  // above and this write makes it match nothing (P2025, 404) instead of
+  // editing a voided purchase.
   return await prisma.purchase.update({
-    where: { id: purchaseId },
+    where: { id: purchaseId, status: "COMPLETED" },
     data: {
       supplier_id: Number(data.supplierId),
     },
     include: {
       suppliers: true,
-      users: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role_id: true,
-          roles: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-      },
+      users: USER_SUMMARY,
     },
   });
 };
 
 // ======================================
-// DELETE PURCHASE
+// VOID PURCHASE
 // ======================================
-const deletePurchase = async (id) => {
-  const purchaseId = Number(id);
-
-  const purchase = await prisma.purchase.findUnique({
-    where: { id: purchaseId },
-  });
-
-  if (!purchase) {
-    throw new NotFoundError("Purchase not found");
-  }
+// Purchases are never deleted (DELETE answers 405). A wrong purchase is
+// marked VOIDED (who, when, why) and the stock it added is taken back out
+// with OUT movements, all in one transaction.
+//
+// Stock is taken with the same atomic helper as sales (stockService.js):
+// one UPDATE ... WHERE quantity >= n per product, in product id order. If
+// some of the stock has already been sold, the void is refused (409) and
+// the transaction undoes everything, so a purchase is never half reversed
+// and stock never goes below 0.
+// reason is already trimmed and checked by Zod.
+const voidPurchase = async ({ purchaseId, userId, reason }) => {
+  const voidedBy = requireUserId(userId, "void a purchase");
+  const id = Number(purchaseId);
 
   return await prisma.$transaction(async (tx) => {
-    // Delete related purchase items first
-    await tx.purchaseItem.deleteMany({
-      where: { purchase_id: purchaseId },
+    // 404 if missing; otherwise waits for any other void of this purchase.
+    await lockPurchase(tx, id);
+
+    const purchase = await tx.purchase.findUnique({
+      where: { id },
+      include: { purchase_items: true },
     });
 
-    // Delete the purchase record
-    return await tx.purchase.delete({
-      where: { id: purchaseId },
+    if (purchase.status === "VOIDED") {
+      throw new ConflictError(`Purchase ${id} is already voided`);
+    }
+
+    const lines = purchase.purchase_items.map((line) => ({
+      productId: line.product_id,
+      quantity: line.quantity,
+    }));
+
+    try {
+      // The same product on two lines is taken once, for the total.
+      await takeStockForLines(tx, lines);
+    } catch (error) {
+      if (!(error instanceof ConflictError) || !error.details) {
+        throw error;
+      }
+      const { productId, required, available } = error.details;
+      throw new ConflictError(
+        `Cannot void purchase ${id}: insufficient stock for product ${productId} (required ${required}, available ${available})`,
+        { productId, required, available },
+      );
+    }
+
+    // One OUT movement per product, for the total taken.
+    const totals = new Map();
+    for (const { productId, quantity } of lines) {
+      totals.set(productId, (totals.get(productId) ?? 0) + quantity);
+    }
+    for (const [productId, quantity] of totals) {
+      await tx.inventoryMovement.create({
+        data: {
+          productId,
+          quantity,
+          type: "OUT",
+          reference: `PURCHASE-${id}-VOID`,
+          userId: voidedBy,
+        },
+      });
+    }
+
+    return await tx.purchase.update({
+      where: { id },
+      data: {
+        status: "VOIDED",
+        voided_by: voidedBy,
+        voided_at: new Date(),
+        void_reason: reason,
+      },
+      include: PURCHASE_INCLUDE,
     });
   });
 };
@@ -303,5 +349,5 @@ module.exports = {
   getPurchases,
   getPurchaseById,
   updatePurchase,
-  deletePurchase,
+  voidPurchase,
 };

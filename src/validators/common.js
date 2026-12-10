@@ -57,10 +57,29 @@ const money = (label, { positive = false } = {}) =>
       }
     });
 
+// Why a sale/purchase is being voided or a sale returned. Stored for the
+// audit trail: must say something (not blank after trimming), at most 500
+// characters (the column is VARCHAR(500)). The trimmed text is stored.
+const reasonField = (field = "reason") =>
+  z
+    .string({ message: `${field} is required` })
+    .trim()
+    .min(1, `${field} is required`)
+    .max(500, `${field} must be at most 500 characters`);
+
+// Body of POST /:id/void on sales and purchases. Who voids comes from the
+// login token and when is set by the server, so anything else in the body
+// (voided_by, status, ...) is stripped and never used.
+const voidSchema = z.object({
+  reason: reasonField(),
+});
+
 module.exports = {
   MAX_INT,
   positiveInt,
   idParams,
   money,
   MONEY_PATTERN,
+  reasonField,
+  voidSchema,
 };
