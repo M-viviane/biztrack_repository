@@ -13,7 +13,8 @@
     "db:seed": "prisma db seed",
     "smoke:auth": "node scripts/smoke-auth.js",
     "smoke:money": "node scripts/smoke-money.js",
-    "smoke:schema": "node scripts/smoke-schema.js"
+    "smoke:schema": "node scripts/smoke-schema.js",
+    "smoke:stock": "node scripts/smoke-stock.js"
   },
   "keywords": [],
   "author": "",

@@ -15,12 +15,18 @@ const {
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
-// CHECK constraints from the migrations (20261207120000_consistent_schema).
-// The validators and services check the same rules first, so these only
-// fire when something slips past them, e.g. two sales taking the last item
-// at the same moment.
+// CHECK constraints from the migrations (20261207120000_consistent_schema
+// and 20261208090000_inventory_quantity_not_negative). The validators and
+// services check the same rules first (stock is taken with one atomic
+// UPDATE in src/services/stockService.js), so these only fire when
+// something slips past them.
+const STOCK_CHECK_MESSAGE = "Insufficient stock: stock cannot go below 0";
 const CHECK_MESSAGES = {
-  inventory_quantity_check: "Insufficient stock: stock cannot go below 0",
+  // Same rule, two names: consistent_schema adds inventory_quantity_check;
+  // the stock migration adds inventory_quantity_not_negative only on a
+  // database that does not already have an equivalent CHECK.
+  inventory_quantity_check: STOCK_CHECK_MESSAGE,
+  inventory_quantity_not_negative: STOCK_CHECK_MESSAGE,
   inventory_movements_quantity_check: "Quantity must be greater than 0",
   purchase_items_quantity_check: "Quantity must be greater than 0",
   sale_items_quantity_check: "Quantity must be greater than 0",

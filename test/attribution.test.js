@@ -42,6 +42,9 @@ const fakeModels = {
       quantity: 50,
     }),
     update: record("inventory"),
+    // Sales and stock-out take stock with one conditional updateMany
+    // (src/services/stockService.js); 1 row changed = there was enough.
+    updateMany: async () => ({ count: 1 }),
     upsert: async ({ where }) => ({ productId: where.productId, quantity: 60 }),
   },
   inventoryMovement: {

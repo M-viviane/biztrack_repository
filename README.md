@@ -126,6 +126,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 | `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
 | `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
+| `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
 
 ## Using the API
 
@@ -390,6 +391,37 @@ ignored, so nobody can record something in another person's name.
   `"user": { "id": 7, "name": "Ama" }`. Movements recorded before this
   feature have `"user": null`.
 
+### Stock is never oversold
+
+Two cashiers can check out the last item at the same moment: only one
+sale gets it. The other gets **409**:
+
+```json
+{ "error": { "code": "CONFLICT", "message": "Insufficient stock for product 1. Available quantity: 0", "details": null } }
+```
+
+- A sale is **all or nothing**. If any product is short, nothing is sold,
+  no stock is taken and no sale is saved. The same product on two lines is
+  checked for the total.
+- `POST /api/inventory/stock-out` follows the same rule (409 if there is not
+  enough; the message names the product).
+- The database refuses negative stock too (`CHECK (quantity >= 0)`). If
+  that ever fires, the API answers **409** `Insufficient stock: stock cannot
+  go below 0`, with the constraint in `details`.
+
+**For developers:** never read the stock and then write it. Take stock only
+through `src/services/stockService.js`:
+
+- `takeStock(db, { productId, quantity })` runs one atomic
+  `updateMany({ where: { productId, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } })`.
+  If it changes no row (`count = 0`) it throws a 409, which undoes the
+  surrounding transaction.
+- `takeStockForLines(db, lines)` does the same for a whole sale: repeated
+  products are added up, and products are taken in id order so two sales
+  can never deadlock each other.
+- Pass `tx` (the transaction) as `db`, so the stock and the records that go
+  with it are saved together.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
@@ -616,7 +648,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js: smoke tests against a running server
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js: smoke tests against a running server
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -631,6 +663,12 @@ npm test
 
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
+
+`test/stockConcurrency.test.js` fires **20 sales at once for 10 units** and
+checks that exactly 10 succeed and the stock ends at 0. Its fake database
+behaves like Postgres where it matters: requests interleave, the conditional
+update is atomic, negative stock is refused, and a failed transaction is
+rolled back.
 
 ### Smoke test on a running server (e.g. staging)
 
@@ -707,6 +745,30 @@ The message lists each row, for example `product 39 name is empty` or
 Duplicate category names do not stop it: the extras are renamed
 `<name> (duplicate #<id>)` and listed in a notice. Rename them afterwards if
 you like.
+
+To check that stock is never oversold (after the
+`inventory_quantity_not_negative` migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:stock
+```
+
+It creates a throwaway category and product, stocks in 10 units, and fires
+20 stock-outs of 1 unit at the same time: exactly 10 must succeed, 10 must
+get 409, and the stock must end at 0. Add `SMOKE_ALLOW_SALES=1` to do the
+same with 20 parallel **sales**; it is off by default because sales cannot
+be deleted (the product is priced 0, so revenue does not change). Afterwards
+the product and category are retired. Exits with code 1 if a check fails.
+
+**If the stock migration stops** with `Stock migration stopped, these
+products have negative stock: …` (Prisma error `P3018`), nothing was
+changed. Correct those stock levels by hand, then run
+`npx prisma migrate resolve --rolled-back 20261208090000_inventory_quantity_not_negative`
+and `npm run db:migrate` again. On a database that already has the
+`consistent_schema` migration, this migration finds the existing
+`inventory_quantity_check` and adds nothing.
 
 ## Code quality
 

@@ -55,6 +55,8 @@ const fakeModels = {
       quantity: 1000,
     }),
     update: async () => ({}),
+    // Sales take stock with one conditional updateMany (stockService.js).
+    updateMany: async () => ({ count: 1 }),
     upsert: async () => ({}),
   },
   inventoryMovement: { create: async () => ({}) },

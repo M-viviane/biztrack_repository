@@ -195,7 +195,11 @@ model RefreshToken {
 model Inventory {
   id        Int      @id @default(autoincrement())
   productId Int      @unique @map("product_id")
-  // Never below 0 (CHECK constraint).
+  // Never below 0: the database has CHECK (quantity >= 0)
+  // (inventory_quantity_check from the consistent_schema migration; the
+  // inventory_quantity_not_negative migration adds the same rule only where
+  // it is missing. Prisma cannot describe CHECKs). Take stock only through
+  // src/services/stockService.js (atomic decrement).
   quantity  Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

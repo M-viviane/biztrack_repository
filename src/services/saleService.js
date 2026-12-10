@@ -7,6 +7,7 @@ const {
   sumMoney,
   toMoney,
 } = require("../utils/money");
+const { takeStockForLines } = require("./stockService");
 
 // =========================
 // CREATE SALE
@@ -22,7 +23,7 @@ const createSale = async ({ userId, items }) => {
     // always use the same price. Money is Decimal, never a JS float.
     const lines = [];
 
-    // Check products, prices and stock
+    // Check products and prices
     for (const item of items) {
       const productId = Number(item.productId);
       const quantity = Number(item.quantity);
@@ -49,22 +50,6 @@ const createSale = async ({ userId, items }) => {
         );
       }
 
-      const inventory = await tx.inventory.findUnique({
-        where: {
-          productId,
-        },
-      });
-
-      if (!inventory) {
-        throw new ConflictError(`Inventory not found for product ${productId}`);
-      }
-
-      if (inventory.quantity < quantity) {
-        throw new ConflictError(
-          `Insufficient stock for product ${productId}. Available quantity: ${inventory.quantity}`,
-        );
-      }
-
       const unitPrice = toMoney(product.selling_price);
       const subtotal = lineTotal(unitPrice, quantity);
       assertMoneyInRange(subtotal, `Line total for product ${productId}`);
@@ -75,6 +60,13 @@ const createSale = async ({ userId, items }) => {
     const totalAmount = sumMoney(lines.map((line) => line.subtotal));
     assertMoneyInRange(totalAmount, "Sale total");
 
+    // Take the stock atomically, before anything is written: one
+    // UPDATE ... WHERE quantity >= n per product (src/services/stockService.js).
+    // If any product does not have enough left (even because another
+    // cashier just sold it), or has no inventory row, this throws a 409 and
+    // the whole sale is undone.
+    await takeStockForLines(tx, lines);
+
     // Create sale
     const sale = await tx.sale.create({
       data: {
@@ -84,7 +76,7 @@ const createSale = async ({ userId, items }) => {
       },
     });
 
-    // Create sale items and decrease stock
+    // Create sale items and stock movements (the stock was taken above)
     for (const { productId, quantity, unitPrice, subtotal } of lines) {
       // Create sale item
       await tx.saleItem.create({
@@ -94,21 +86,6 @@ const createSale = async ({ userId, items }) => {
           quantity,
           unit_price: unitPrice,
           total_price: subtotal,
-        },
-      });
-
-      // Decrease inventory (updatedAt is set by Prisma: @updatedAt).
-      // If a parallel sale took the stock since the check above, the
-      // database refuses to go below 0 (CHECK) and the whole sale is
-      // undone; errorHandler answers 409.
-      await tx.inventory.update({
-        where: {
-          productId,
-        },
-        data: {
-          quantity: {
-            decrement: quantity,
-          },
         },
       });
 

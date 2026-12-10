@@ -83,6 +83,11 @@ const fakeInventoryModel = {
     calls.push({ method: "inventory.update", where });
     return { productId: where.productId, quantity: 9 };
   },
+  // Stock is taken with one conditional updateMany (stockService); 10 in stock.
+  updateMany: async ({ where }) => {
+    calls.push({ method: "inventory.updateMany", where });
+    return { count: where.quantity.gte <= 10 ? 1 : 0 };
+  },
   upsert: async ({ where }) => {
     calls.push({ method: "inventory.upsert", where });
     return { productId: where.productId, quantity: 11 };
