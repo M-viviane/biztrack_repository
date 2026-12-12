@@ -85,6 +85,8 @@ const models = {
   },
   // The auth middleware's lookup of the logged-in user (see tokenFor).
   user: withSessionUsers({}),
+  // Audit rows (test/auditLogs.test.js checks their content).
+  auditLog: { create: async ({ data }) => data },
 };
 
 const fakePrisma = { ...models, $transaction: async (fn) => fn(models) };

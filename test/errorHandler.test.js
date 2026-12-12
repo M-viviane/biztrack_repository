@@ -35,6 +35,11 @@ require.cache[prismaPath] = {
       findUnique: async ({ where }) =>
         fakeCategories.find((c) => c.id === where.id) || null,
     },
+    // Product changes are saved with their audit row in one transaction.
+    auditLog: { create: async ({ data }) => data },
+    $transaction(fn) {
+      return fn(this);
+    },
   },
 };
 

@@ -51,6 +51,7 @@ const dashboardRoutes = require("./routes/dashboardRoutes");
 const authRoutes = require("./routes/authRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
 const userRoutes = require("./routes/userRoutes");
+const auditRoutes = require("./routes/auditRoutes");
 
 // ========================================
 // AUTHENTICATION & AUTHORIZATION
@@ -172,6 +173,12 @@ app.use("/api/dashboard", dashboardRoutes);
 // ========================================
 
 app.use("/api/auth", authRoutes);
+
+// ========================================
+// AUDIT LOG ROUTES (ADMIN, read-only)
+// ========================================
+
+app.use("/api/audit-logs", auditRoutes);
 
 // ========================================
 // ERROR HANDLING (must stay last)

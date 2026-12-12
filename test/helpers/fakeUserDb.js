@@ -28,6 +28,7 @@ const createFakeUserDb = () => {
     users: [],
     refreshTokens: [],
     roles: ROLES.map((r) => ({ ...r })),
+    auditLogs: [],
   };
 
   const roleOf = (row) => state.roles.find((r) => r.id === row.role_id) ?? null;
@@ -113,6 +114,17 @@ const createFakeUserDb = () => {
         return { count: rows.length };
       },
     },
+    // Audit rows written by the user changes (one per change).
+    auditLog: {
+      create: async ({ data }) => {
+        const row = { id: state.auditLogs.length + 1, ...data };
+        state.auditLogs.push(row);
+        return row;
+      },
+    },
+    // SELECT id FROM "users" WHERE id = $1 FOR UPDATE (recordLocks.lockUser).
+    $queryRaw: async (_sql, id) =>
+      state.users.some((u) => u.id === id) ? [{ id }] : [],
   };
 
   const prisma = { ...models, $transaction: async (fn) => fn(models) };

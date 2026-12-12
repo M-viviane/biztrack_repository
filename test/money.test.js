@@ -103,6 +103,8 @@ const fakeModels = {
       },
     }),
   },
+  // Audit rows (test/auditLogs.test.js checks their content).
+  auditLog: { create: async ({ data }) => data },
 };
 
 const fakePrisma = {

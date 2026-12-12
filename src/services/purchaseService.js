@@ -13,6 +13,17 @@ const {
 } = require("../utils/money");
 const { takeStockForLines } = require("./stockService");
 const { lockPurchase } = require("./recordLocks");
+const {
+  changedFields,
+  hasChanges,
+  purchaseSnapshot,
+  recordAudit,
+  voidSnapshot,
+} = require("./auditService");
+
+// Each change below writes its PURCHASE audit row (CREATE / UPDATE / VOID)
+// in the same transaction, so a purchase is never saved without its
+// record. ip is the request IP (req.ip), for the log only.
 
 // The recording user, without the password hash.
 const USER_SUMMARY = {
@@ -56,7 +67,7 @@ const PURCHASE_INCLUDE = {
 // >= 0 with at most 2 decimals, items not empty.
 // userId must be the logged-in user's id (req.user.id), never a value
 // from the request body.
-const createPurchase = async ({ supplierId, userId, items }) => {
+const createPurchase = async ({ supplierId, userId, items, ip }) => {
   const buyerId = requireUserId(userId, "record a purchase");
 
   return await prisma.$transaction(async (tx) => {
@@ -138,8 +149,9 @@ const createPurchase = async ({ supplierId, userId, items }) => {
     });
 
     // Create purchase items, increase stock, and record movements
+    const purchaseItems = [];
     for (const { productId, quantity, unitCost, subtotal } of lines) {
-      await tx.purchaseItem.create({
+      const purchaseItem = await tx.purchaseItem.create({
         data: {
           purchase_id: purchase.id,
           product_id: productId,
@@ -148,6 +160,7 @@ const createPurchase = async ({ supplierId, userId, items }) => {
           total_cost: subtotal,
         },
       });
+      purchaseItems.push(purchaseItem);
 
       // Increase inventory
       await tx.inventory.upsert({
@@ -174,6 +187,14 @@ const createPurchase = async ({ supplierId, userId, items }) => {
         },
       });
     }
+
+    await recordAudit(tx, {
+      actor: { id: buyerId, ip },
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      after: purchaseSnapshot({ ...purchase, purchase_items: purchaseItems }),
+    });
 
     // Return purchase with supplier and user information
     return purchase;
@@ -221,44 +242,62 @@ const getPurchaseById = async (id) => {
 // Items, quantities, costs, totals, status and void details cannot be
 // changed (the validator refuses them): a wrong amount is corrected by
 // voiding the purchase and recording a new one, so the books show both.
-const updatePurchase = async (id, data) => {
+// actor = { id, ip } of the logged-in user (auditService.actorFromRequest).
+const updatePurchase = async (id, data, actor) => {
   const purchaseId = Number(id);
+  requireUserId(actor && actor.id, "update a purchase");
 
-  const purchase = await prisma.purchase.findUnique({
-    where: { id: purchaseId },
-  });
+  return prisma.$transaction(async (tx) => {
+    // 404 if missing. The lock also waits for a void of this purchase
+    // running right now, so a purchase voided a moment ago is seen as
+    // voided below (409), and "before" in the audit row is exact.
+    await lockPurchase(tx, purchaseId);
 
-  if (!purchase) {
-    throw new NotFoundError("Purchase not found");
-  }
+    const purchase = await tx.purchase.findUnique({
+      where: { id: purchaseId },
+    });
 
-  if (purchase.status === "VOIDED") {
-    throw new ConflictError(
-      `Purchase ${purchaseId} is voided and cannot be changed`,
-    );
-  }
+    if (purchase.status === "VOIDED") {
+      throw new ConflictError(
+        `Purchase ${purchaseId} is voided and cannot be changed`,
+      );
+    }
 
-  // Verify the supplier exists
-  const supplier = await prisma.supplier.findUnique({
-    where: { id: Number(data.supplierId) },
-  });
+    // Verify the supplier exists
+    const supplier = await tx.supplier.findUnique({
+      where: { id: Number(data.supplierId) },
+    });
 
-  if (!supplier) {
-    throw new NotFoundError("Supplier not found");
-  }
+    if (!supplier) {
+      throw new NotFoundError("Supplier not found");
+    }
 
-  // The status is part of the WHERE: a void that lands between the read
-  // above and this write makes it match nothing (P2025, 404) instead of
-  // editing a voided purchase.
-  return await prisma.purchase.update({
-    where: { id: purchaseId, status: "COMPLETED" },
-    data: {
-      supplier_id: Number(data.supplierId),
-    },
-    include: {
-      suppliers: true,
-      users: USER_SUMMARY,
-    },
+    // The status stays part of the WHERE, as a second guard.
+    const updated = await tx.purchase.update({
+      where: { id: purchaseId, status: "COMPLETED" },
+      data: {
+        supplier_id: Number(data.supplierId),
+      },
+      include: {
+        suppliers: true,
+        users: USER_SUMMARY,
+      },
+    });
+
+    // Same supplier as before: nothing changed, so no audit row.
+    const changes = changedFields(purchase, updated, ["supplier_id"]);
+    if (hasChanges(changes)) {
+      await recordAudit(tx, {
+        actor,
+        action: "UPDATE",
+        entity: "PURCHASE",
+        entityId: purchaseId,
+        before: changes.before,
+        after: changes.after,
+      });
+    }
+
+    return updated;
   });
 };
 
@@ -275,7 +314,7 @@ const updatePurchase = async (id, data) => {
 // the transaction undoes everything, so a purchase is never half reversed
 // and stock never goes below 0.
 // reason is already trimmed and checked by Zod.
-const voidPurchase = async ({ purchaseId, userId, reason }) => {
+const voidPurchase = async ({ purchaseId, userId, reason, ip }) => {
   const voidedBy = requireUserId(userId, "void a purchase");
   const id = Number(purchaseId);
 
@@ -328,7 +367,7 @@ const voidPurchase = async ({ purchaseId, userId, reason }) => {
       });
     }
 
-    return await tx.purchase.update({
+    const voided = await tx.purchase.update({
       where: { id },
       data: {
         status: "VOIDED",
@@ -338,6 +377,23 @@ const voidPurchase = async ({ purchaseId, userId, reason }) => {
       },
       include: PURCHASE_INCLUDE,
     });
+
+    await recordAudit(tx, {
+      actor: { id: voidedBy, ip },
+      action: "VOID",
+      entity: "PURCHASE",
+      entityId: id,
+      before: voidSnapshot(purchase),
+      after: {
+        ...voidSnapshot(voided),
+        removedStock: [...totals].map(([product_id, quantity]) => ({
+          product_id,
+          quantity,
+        })),
+      },
+    });
+
+    return voided;
   });
 };
 

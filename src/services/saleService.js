@@ -10,6 +10,17 @@ const {
 } = require("../utils/money");
 const { takeStockForLines } = require("./stockService");
 const { lockSale } = require("./recordLocks");
+const {
+  recordAudit,
+  saleReturnSnapshot,
+  saleSnapshot,
+  voidSnapshot,
+} = require("./auditService");
+
+// Each action below writes its audit row (SALE CREATE / SALE VOID /
+// SALE_RETURN CREATE) inside its own transaction, after the stock work, so
+// a sale is never saved without its record and the atomic stock handling
+// is unchanged. ip is the request IP (req.ip), for the log only.
 
 // What a sale looks like in every read: its lines, its returns and who
 // voided it (only id and name, never the password hash).
@@ -83,7 +94,7 @@ const mergeLines = (items) => {
 // each with a positive integer productId and quantity). Anything else the
 // client sends (unit prices, totals, costs) is stripped by Zod and never
 // used: prices, costs and the total come from the database only.
-const createSale = async ({ userId, items }) => {
+const createSale = async ({ userId, items, ip }) => {
   const sellerId = requireUserId(userId, "record a sale");
 
   // The same product on two lines becomes one line (stock, price and cost
@@ -156,9 +167,10 @@ const createSale = async ({ userId, items }) => {
     });
 
     // Create sale items and stock movements (the stock was taken above)
+    const saleItems = [];
     for (const { productId, quantity, unitPrice, subtotal, unitCost } of priced) {
       // Create sale item
-      await tx.saleItem.create({
+      const saleItem = await tx.saleItem.create({
         data: {
           sale_id: sale.id,
           product_id: productId,
@@ -168,6 +180,7 @@ const createSale = async ({ userId, items }) => {
           unit_cost: unitCost,
         },
       });
+      saleItems.push(saleItem);
 
       // Record stock OUT movement
       await tx.inventoryMovement.create({
@@ -180,6 +193,14 @@ const createSale = async ({ userId, items }) => {
         },
       });
     }
+
+    await recordAudit(tx, {
+      actor: { id: sellerId, ip },
+      action: "CREATE",
+      entity: "SALE",
+      entityId: sale.id,
+      after: saleSnapshot({ ...sale, sale_items: saleItems }),
+    });
 
     return sale;
   });
@@ -196,7 +217,7 @@ const createSale = async ({ userId, items }) => {
 // then, so they are not added twice. All of it happens in one transaction:
 // either everything is reversed or nothing is.
 // reason is already trimmed and checked by Zod.
-const voidSale = async ({ saleId, userId, reason }) => {
+const voidSale = async ({ saleId, userId, reason, ip }) => {
   const voidedBy = requireUserId(userId, "void a sale");
   const id = Number(saleId);
 
@@ -214,6 +235,7 @@ const voidSale = async ({ saleId, userId, reason }) => {
       throw new ConflictError(`Sale ${id} is already voided`);
     }
 
+    const restocked = [];
     for (const line of sale.sale_items) {
       const stillOut = line.quantity - line.returned_quantity;
 
@@ -224,10 +246,11 @@ const voidSale = async ({ saleId, userId, reason }) => {
           reference: `SALE-${id}-VOID`,
           userId: voidedBy,
         });
+        restocked.push({ product_id: line.product_id, quantity: stillOut });
       }
     }
 
-    return await tx.sale.update({
+    const voided = await tx.sale.update({
       where: { id },
       data: {
         status: "VOIDED",
@@ -237,6 +260,17 @@ const voidSale = async ({ saleId, userId, reason }) => {
       },
       include: SALE_INCLUDE,
     });
+
+    await recordAudit(tx, {
+      actor: { id: voidedBy, ip },
+      action: "VOID",
+      entity: "SALE",
+      entityId: id,
+      before: voidSnapshot(sale),
+      after: { ...voidSnapshot(voided), restocked },
+    });
+
+    return voided;
   });
 };
 
@@ -251,7 +285,7 @@ const voidSale = async ({ saleId, userId, reason }) => {
 // items: [{ saleItemId, quantity }] already checked by Zod. Lines are
 // named by sale line id (not product id) so each refund uses that line's
 // own price and cost.
-const createSaleReturn = async ({ saleId, userId, reason, items }) => {
+const createSaleReturn = async ({ saleId, userId, reason, items, ip }) => {
   const recordedBy = requireUserId(userId, "record a return");
   const id = Number(saleId);
 
@@ -344,6 +378,14 @@ const createSaleReturn = async ({ saleId, userId, reason, items }) => {
         userId: recordedBy,
       });
     }
+
+    await recordAudit(tx, {
+      actor: { id: recordedBy, ip },
+      action: "CREATE",
+      entity: "SALE_RETURN",
+      entityId: saleReturn.id,
+      after: saleReturnSnapshot(saleReturn),
+    });
 
     return saleReturn;
   });

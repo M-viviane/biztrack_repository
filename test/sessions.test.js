@@ -118,6 +118,11 @@ const fakeModels = {
       return { count: rows.length };
     },
   },
+  // Audit rows written by the user changes (test/auditLogs.test.js checks them).
+  auditLog: { create: async ({ data }) => data },
+  // SELECT id FROM "users" WHERE id = $1 FOR UPDATE (recordLocks.lockUser).
+  $queryRaw: async (_sql, id) =>
+    users.some((u) => u.id === id) ? [{ id }] : [],
 };
 
 const fakePrisma = {

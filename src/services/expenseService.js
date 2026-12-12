@@ -1,11 +1,24 @@
 const prisma = require("../config/prisma");
 const { NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
 const { toMoney } = require("../utils/money");
+const { lockExpense } = require("./recordLocks");
+const {
+  changedFields,
+  expenseSnapshot,
+  hasChanges,
+  recordAudit,
+} = require("./auditService");
 
 // Input is already checked by Zod (src/validators/expensevalidator.js):
 // ids are positive integers, amount is a money string > 0 with at most
 // 2 decimals, category is allowed, expenseDate is a Date. This file only
 // handles database rules. amount is stored as an exact Decimal.
+//
+// Every change is written together with its EXPENSE audit row, in one
+// transaction. actor = { id, ip } of the logged-in user
+// (auditService.actorFromRequest). Deleting an expense still removes the
+// row, but its audit row keeps a full copy of it in "before".
 
 // Throws 404 if there is no expense with this id.
 const findExpenseOrFail = async (id) => {
@@ -23,21 +36,32 @@ const findExpenseOrFail = async (id) => {
 // =========================
 // CREATE EXPENSE
 // =========================
-const createExpense = async ({
-  title,
-  category,
-  description,
-  amount,
-  expenseDate,
-}) => {
-  return await prisma.expense.create({
-    data: {
-      title,
-      category,
-      description: description ?? null,
-      amount: toMoney(amount),
-      expenseDate: expenseDate ?? new Date(),
-    },
+const createExpense = async (
+  { title, category, description, amount, expenseDate },
+  actor,
+) => {
+  requireUserId(actor && actor.id, "record an expense");
+
+  return prisma.$transaction(async (tx) => {
+    const expense = await tx.expense.create({
+      data: {
+        title,
+        category,
+        description: description ?? null,
+        amount: toMoney(amount),
+        expenseDate: expenseDate ?? new Date(),
+      },
+    });
+
+    await recordAudit(tx, {
+      actor,
+      action: "CREATE",
+      entity: "EXPENSE",
+      entityId: expense.id,
+      after: expenseSnapshot(expense),
+    });
+
+    return expense;
   });
 };
 
@@ -60,28 +84,65 @@ const getExpenseById = async (id) => findExpenseOrFail(id);
 // =========================
 // UPDATE EXPENSE
 // =========================
-// Only the fields that were sent are changed.
-const updateExpense = async (id, data) => {
-  await findExpenseOrFail(id);
+// Only the fields that were sent are changed. The audit row holds only the
+// fields whose value really changed; if none did, no row is written.
+const updateExpense = async (id, data, actor) => {
+  requireUserId(actor && actor.id, "update an expense");
 
-  return await prisma.expense.update({
-    where: { id },
-    data: {
-      ...data,
-      ...(data.amount !== undefined && { amount: toMoney(data.amount) }),
-      // updatedAt is set by Prisma (@updatedAt).
-    },
+  return prisma.$transaction(async (tx) => {
+    // 404 if missing; the lock makes "before" exactly what is replaced.
+    await lockExpense(tx, id);
+    const before = await tx.expense.findUnique({ where: { id } });
+
+    const expense = await tx.expense.update({
+      where: { id },
+      data: {
+        ...data,
+        ...(data.amount !== undefined && { amount: toMoney(data.amount) }),
+        // updatedAt is set by Prisma (@updatedAt).
+      },
+    });
+
+    const changes = changedFields(before, expense, Object.keys(data));
+    if (hasChanges(changes)) {
+      await recordAudit(tx, {
+        actor,
+        action: "UPDATE",
+        entity: "EXPENSE",
+        entityId: id,
+        before: changes.before,
+        after: changes.after,
+      });
+    }
+
+    return expense;
   });
 };
 
 // =========================
 // DELETE EXPENSE
 // =========================
-const deleteExpense = async (id) => {
-  await findExpenseOrFail(id);
+// The row is removed (expenses are not voided); the audit row keeps what
+// it was.
+const deleteExpense = async (id, actor) => {
+  requireUserId(actor && actor.id, "delete an expense");
 
-  return await prisma.expense.delete({
-    where: { id },
+  return prisma.$transaction(async (tx) => {
+    await lockExpense(tx, id);
+
+    const expense = await tx.expense.delete({
+      where: { id },
+    });
+
+    await recordAudit(tx, {
+      actor,
+      action: "DELETE",
+      entity: "EXPENSE",
+      entityId: id,
+      before: expenseSnapshot(expense),
+    });
+
+    return expense;
   });
 };
 

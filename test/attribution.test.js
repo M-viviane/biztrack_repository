@@ -76,6 +76,10 @@ const fakeModels = {
     update: record("purchase.update"),
   },
   purchaseItem: { create: record("purchaseItem") },
+  // Audit rows (test/auditLogs.test.js checks their content).
+  auditLog: { create: async ({ data }) => data },
+  // Row lock before an audited update (src/services/recordLocks.js).
+  $queryRaw: async (_sql, id) => [{ id }],
 };
 
 const fakePrisma = {

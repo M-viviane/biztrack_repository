@@ -1,6 +1,19 @@
 const prisma = require("../config/prisma");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
 const { toMoneyOrNull } = require("../utils/money");
+const { lockProduct } = require("./recordLocks");
+const {
+  changedFields,
+  hasChanges,
+  productSnapshot,
+  recordAudit,
+} = require("./auditService");
+
+// Every change below is written together with its audit row, in one
+// transaction (src/services/auditService.js). actor = { id, ip } of the
+// logged-in user (auditService.actorFromRequest); without one, nothing is
+// written (401).
 
 // A product may only be put in a category that exists AND is active.
 // - no such category  -> 404
@@ -32,23 +45,34 @@ const checkCategoryIsUsable = async (categoryId) => {
 // must stay 0, not become null.
 
 // CREATE PRODUCT
-const createProduct = async (data) => {
+const createProduct = async (data, actor) => {
+  requireUserId(actor && actor.id, "create a product");
   await checkCategoryIsUsable(data.category_id);
 
-  const product = await prisma.product.create({
-    data: {
-      name: data.name,
-      sku: data.sku,
-      category_id: data.category_id ? Number(data.category_id) : null,
-      cost_price: toMoneyOrNull(data.cost_price),
-      selling_price: toMoneyOrNull(data.selling_price),
-      unit: data.unit,
-      description: data.description,
-      isActive: true,
-    },
-  });
+  return prisma.$transaction(async (tx) => {
+    const product = await tx.product.create({
+      data: {
+        name: data.name,
+        sku: data.sku,
+        category_id: data.category_id ? Number(data.category_id) : null,
+        cost_price: toMoneyOrNull(data.cost_price),
+        selling_price: toMoneyOrNull(data.selling_price),
+        unit: data.unit,
+        description: data.description,
+        isActive: true,
+      },
+    });
 
-  return product;
+    await recordAudit(tx, {
+      actor,
+      action: "CREATE",
+      entity: "PRODUCT",
+      entityId: product.id,
+      after: productSnapshot(product),
+    });
+
+    return product;
+  });
 };
 
 // GET ALL ACTIVE PRODUCTS
@@ -118,7 +142,10 @@ const retiredProductError = () =>
 // UPDATE PRODUCT
 // Returns null when no product has this id.
 // Retired (inactive) products cannot be edited (409).
-const updateProduct = async (id, data) => {
+// The audit row holds only the fields that really changed, e.g. a price
+// change is { selling_price: "10.00" } -> { selling_price: "12.00" }. If
+// every value sent equals the saved one, no row is written.
+const updateProduct = async (id, data, actor) => {
   const productId = Number(id);
   const update = buildProductUpdate(data);
 
@@ -139,36 +166,55 @@ const updateProduct = async (id, data) => {
     return existing;
   }
 
+  requireUserId(actor && actor.id, "update a product");
+
   // Only check the category when it is being changed.
   await checkCategoryIsUsable(update.category_id);
 
-  // One conditional write: the database only updates the row if it is
-  // still active at that moment. There is no gap between "check" and
-  // "update" for a DELETE to slip into.
-  const result = await prisma.product.updateMany({
-    where: {
-      id: productId,
-      isActive: true,
-    },
-    data: update,
-  });
-
-  if (result.count === 0) {
-    // Nothing was updated: find out why, to answer 404 or 409.
-    const existing = await prisma.product.findUnique({
-      where: { id: productId },
-    });
-
-    if (!existing) {
+  return prisma.$transaction(async (tx) => {
+    // Lock the row so the "before" read below is exactly what is replaced.
+    if (!(await lockProduct(tx, productId))) {
       return null;
     }
 
-    throw retiredProductError();
-  }
+    const before = await tx.product.findUnique({
+      where: { id: productId },
+    });
 
-  // Return the product as it is now saved.
-  return prisma.product.findUnique({
-    where: { id: productId },
+    // One conditional write: the database only updates the row if it is
+    // still active at that moment. There is no gap between "check" and
+    // "update" for a DELETE to slip into.
+    const result = await tx.product.updateMany({
+      where: {
+        id: productId,
+        isActive: true,
+      },
+      data: update,
+    });
+
+    if (result.count === 0) {
+      // The row exists (it is locked), so it is retired.
+      throw retiredProductError();
+    }
+
+    // The product as it is now saved.
+    const after = await tx.product.findUnique({
+      where: { id: productId },
+    });
+
+    const changes = changedFields(before, after, Object.keys(update));
+    if (hasChanges(changes)) {
+      await recordAudit(tx, {
+        actor,
+        action: "UPDATE",
+        entity: "PRODUCT",
+        entityId: productId,
+        before: changes.before,
+        after: changes.after,
+      });
+    }
+
+    return after;
   });
 };
 
@@ -177,20 +223,36 @@ const updateProduct = async (id, data) => {
 // - changed          -> returns the product
 // - no such product  -> returns null (404)
 // - already in the target state -> throws a 409, and nothing is written
-const setProductActive = async (id, isActive, alreadyMessage) => {
+// The audit row is { isActive: before } -> { isActive: after }: the
+// conditional write itself proves what the state was, so no extra read.
+const setProductActive = async (id, isActive, alreadyMessage, actor) => {
   const productId = Number(id);
+  requireUserId(actor && actor.id, "retire or restore a product");
 
   try {
-    // ONE database call on success: change the row only if it is still
-    // in the starting state, and get the updated product back.
-    return await prisma.product.update({
-      where: {
-        id: productId,
-        isActive: !isActive,
-      },
-      data: {
-        isActive,
-      },
+    return await prisma.$transaction(async (tx) => {
+      // ONE write on success: change the row only if it is still in the
+      // starting state, and get the updated product back.
+      const product = await tx.product.update({
+        where: {
+          id: productId,
+          isActive: !isActive,
+        },
+        data: {
+          isActive,
+        },
+      });
+
+      await recordAudit(tx, {
+        actor,
+        action: "UPDATE",
+        entity: "PRODUCT",
+        entityId: productId,
+        before: { isActive: !isActive },
+        after: { isActive },
+      });
+
+      return product;
     });
   } catch (error) {
     // P2025 means Prisma did not find a matching product.
@@ -217,14 +279,14 @@ const setProductActive = async (id, isActive, alreadyMessage) => {
 // DELETE PRODUCT (SOFT DELETE)
 // The row is kept so past sales and purchases still point to it.
 // Returns null when no product has this id; 409 if already retired.
-const deleteProduct = async (id) =>
-  setProductActive(id, false, "Product is already retired");
+const deleteProduct = async (id, actor) =>
+  setProductActive(id, false, "Product is already retired", actor);
 
 // RESTORE PRODUCT (UNDO SOFT DELETE)
 // Brings a retired product back so it can be sold and purchased again.
 // Returns null when no product has this id; 409 if already active.
-const restoreProduct = async (id) =>
-  setProductActive(id, true, "Product is already active");
+const restoreProduct = async (id, actor) =>
+  setProductActive(id, true, "Product is already active", actor);
 
 module.exports = {
   createProduct,

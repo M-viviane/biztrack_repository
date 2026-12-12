@@ -61,6 +61,7 @@ const seed = () => ({
     { productId: 2, quantity: 8 },
   ],
   movements: [],
+  auditLogs: [],
   suppliers: [{ id: 1 }, { id: 2 }],
   users: [{ id: 1, name: "Owner" }, { id: 2, name: "Manager" }, { id: 5, name: "Clerk" }],
   expenses: [{ amount: D("100") }],
@@ -202,6 +203,14 @@ const models = {
   },
   supplier: { findUnique: ({ where }) => byId(db.suppliers, where.id) },
   user: { findUnique: ({ where }) => byId(db.users, where.id) },
+  // One audit row per change, rolled back with it (src/services/auditService.js).
+  auditLog: {
+    create: ({ data }) => {
+      const row = { id: nextId(db.auditLogs), timestamp: new Date(), ...data };
+      db.auditLogs.push(row);
+      return row;
+    },
+  },
   expense: { aggregate: () => ({ _sum: { amount: moneySum(db.expenses, "amount") } }) },
 };
 

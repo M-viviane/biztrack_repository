@@ -1,14 +1,20 @@
 const productService = require("../services/productService");
 const { NotFoundError } = require("../utils/AppError");
+const { actorFromRequest } = require("../services/auditService");
 
 // No try/catch here: Express 5 forwards errors thrown in async handlers
 // to the global error handler (src/middleware/errorHandler.js).
+// Changes are audited as the logged-in user (actorFromRequest), never a
+// user named in the body.
 
 const productNotFound = () => new NotFoundError("Product not found");
 
 // POST - Create product
 const createProduct = async (req, res) => {
-  const product = await productService.createProduct(req.body);
+  const product = await productService.createProduct(
+    req.body,
+    actorFromRequest(req),
+  );
 
   res.status(201).json({
     data: product,
@@ -43,7 +49,11 @@ const getProductById = async (req, res) => {
 const updateProduct = async (req, res) => {
   const id = req.params.id;
 
-  const product = await productService.updateProduct(id, req.body);
+  const product = await productService.updateProduct(
+    id,
+    req.body,
+    actorFromRequest(req),
+  );
 
   if (!product) {
     throw productNotFound();
@@ -56,7 +66,10 @@ const updateProduct = async (req, res) => {
 const deleteProduct = async (req, res) => {
   const id = req.params.id;
 
-  const product = await productService.deleteProduct(id);
+  const product = await productService.deleteProduct(
+    id,
+    actorFromRequest(req),
+  );
 
   if (!product) {
     throw productNotFound();
@@ -69,7 +82,10 @@ const deleteProduct = async (req, res) => {
 const restoreProduct = async (req, res) => {
   const id = req.params.id;
 
-  const product = await productService.restoreProduct(id);
+  const product = await productService.restoreProduct(
+    id,
+    actorFromRequest(req),
+  );
 
   if (!product) {
     throw productNotFound();

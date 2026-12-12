@@ -293,6 +293,13 @@ test("every POST/PUT/PATCH route with a body rejects an invalid one with 400", a
     "PATCH /api/users/:id/deactivate",
     "PATCH /api/users/:id/activate",
     "POST /api/users/:id/reset-password",
+    // The audit log is read-only: these always answer 405 and read no body
+    // (test/auditLogs.test.js checks the 405s).
+    "POST /api/audit-logs/",
+    "PUT /api/audit-logs/",
+    "PATCH /api/audit-logs/",
+    "PUT /api/audit-logs/:id",
+    "PATCH /api/audit-logs/:id",
   ]);
   const token = tokenFor("ADMIN");
   const notChecked = [];

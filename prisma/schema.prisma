@@ -250,8 +250,59 @@ model User {
   saleReturns        SaleReturn[]        @relation("SaleReturnRecordedBy")
   inventoryMovements InventoryMovement[]
   refreshTokens      RefreshToken[]
+  auditLogs          AuditLog[]          @relation("AuditActor")
 
   @@map("users")
+}
+
+// Who changed what, and when (migration 20261212100000_audit_logs).
+// One row per business action (create, update, void, delete of products,
+// users, sales, returns, purchases, expenses and stock adjustments),
+// written in the SAME transaction as the change, so a change is never
+// saved without its record.
+//
+// Rows are evidence: the API can only read them (ADMIN), and a database
+// trigger refuses UPDATE, DELETE and TRUNCATE on the table. actor_id is
+// RESTRICT, so a user with history cannot be deleted (users are only
+// ever deactivated). before is null for CREATE, after is null for DELETE.
+// Neither ever holds a password, hash or token (src/services/auditService.js).
+model AuditLog {
+  id        Int         @id @default(autoincrement())
+  // The logged-in user who did it (never a value from the request body).
+  actor_id  Int
+  action    AuditAction
+  entity    AuditEntity
+  entity_id Int
+  before    Json?
+  after     Json?
+  // The client IP as Express sees it (trust proxy), null when unknown.
+  ip        String?     @db.VarChar(45)
+  timestamp DateTime    @default(now()) @db.Timestamptz(6)
+
+  actor User @relation("AuditActor", fields: [actor_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([timestamp])
+  @@index([actor_id, timestamp])
+  @@index([entity, entity_id, timestamp])
+  @@index([action, timestamp])
+  @@map("audit_logs")
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  VOID
+  DELETE
+}
+
+enum AuditEntity {
+  PRODUCT
+  USER
+  SALE
+  SALE_RETURN
+  PURCHASE
+  EXPENSE
+  INVENTORY
 }
 
 // One row per refresh token. Only a SHA-256 hash of the token is stored,

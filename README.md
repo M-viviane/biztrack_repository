@@ -129,6 +129,7 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
 | `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
 | `npm run smoke:void`     | Smoke-test voids and returns on a running server (see Testing)     |
+| `npm run smoke:audit`    | Smoke-test the audit log on a running server (see Testing)         |
 
 ## Using the API
 
@@ -559,6 +560,109 @@ it. Two at once on the same record therefore run one after the other, and
 stock is never reversed twice. Use `src/services/salesTotals.js` for any
 new revenue, cost or profit figure, so reports and the dashboard agree.
 
+### Audit log: who changed what, and when
+
+Every change to the records below writes **one audit row**: who did it (the
+logged-in user, never a user id from the body), what it was before, what it
+is now, the IP address and the time. The row is saved **in the same
+transaction** as the change: if it cannot be saved, the change is rolled
+back, so nothing changes without a record. Design:
+[ADR 0003](docs/adr/0003-audit-log.md).
+
+| Action                                         | `entity`      | `action` | `before` → `after`                                   |
+| ---------------------------------------------- | ------------- | -------- | ---------------------------------------------------- |
+| Create a product                               | `PRODUCT`     | CREATE   | `null` → the new product                             |
+| Edit a product (name, SKU, **prices**, …)      | `PRODUCT`     | UPDATE   | only the fields that changed                         |
+| Retire / restore a product                     | `PRODUCT`     | UPDATE   | `{ isActive: true }` → `{ isActive: false }` (or back) |
+| Create a user                                  | `USER`        | CREATE   | `null` → name, email, role, isActive, mustChangePassword |
+| Change a role, deactivate, activate            | `USER`        | UPDATE   | the field that changed (`role`, `isActive`)          |
+| Force a password reset                         | `USER`        | UPDATE   | `{ mustChangePassword }` → `{ mustChangePassword: true, passwordReset: true }` |
+| Record a sale                                  | `SALE`        | CREATE   | `null` → the sale and its lines (price, cost)        |
+| Void a sale                                    | `SALE`        | VOID     | status and void details, plus the stock put back     |
+| Partial return                                 | `SALE_RETURN` | CREATE   | `null` → the return, its lines and refund            |
+| Record a purchase                              | `PURCHASE`    | CREATE   | `null` → the purchase and its lines                  |
+| Change a purchase's supplier                   | `PURCHASE`    | UPDATE   | `{ supplier_id }` → `{ supplier_id }`                |
+| Void a purchase                                | `PURCHASE`    | VOID     | status and void details, plus the stock taken out    |
+| Record / edit an expense                       | `EXPENSE`     | CREATE / UPDATE | `null` → the expense / only the fields that changed |
+| Delete an expense                              | `EXPENSE`     | DELETE   | the whole expense → `null`                           |
+| Stock in / stock out                           | `INVENTORY`   | UPDATE   | `{ quantity }` → `{ quantity, movement }` (`entity_id` is the product) |
+
+Money is stored as `"12.50"` strings, dates as ISO strings. Rows **never**
+contain a password, password hash, temporary password, token or
+`tokenVersion`. Categories, suppliers, logins, logouts and changing your own
+password are not audited. A request that is refused (4xx) changes nothing
+and writes no row; neither does an update that changes no value (the same
+values sent again, re-activating an active user, the same role or
+supplier). Deactivating a user who is already inactive changes nothing at
+all (no new token revocation either) and writes no row. A password reset is
+always logged.
+
+**Reading the log (ADMIN only):** `GET /api/audit-logs`. MANAGER and STAFF
+get **403**, no token **401**. All query parameters are optional:
+
+| Parameter  | Example                         | Meaning                                                                  |
+| ---------- | ------------------------------- | ------------------------------------------------------------------------ |
+| `actorId`  | `actorId=2`                     | Changes made by this user                                                |
+| `action`   | `action=VOID`                   | `CREATE`, `UPDATE`, `VOID` or `DELETE`                                   |
+| `entity`   | `entity=PRODUCT`                | `PRODUCT`, `USER`, `SALE`, `SALE_RETURN`, `PURCHASE`, `EXPENSE`, `INVENTORY` |
+| `entityId` | `entity=PRODUCT&entityId=5`     | One record. Needs `entity` (ids repeat across tables)                   |
+| `from`     | `from=2026-12-01`               | From the start of that day in Kigali, or an exact time: `from=2026-12-01T08:00:00Z` |
+| `to`       | `to=2026-12-01`                 | Until the end of that day in Kigali, or up to an exact time (included)  |
+| `page`     | `page=2`                        | Page number, from 1 (default 1)                                          |
+| `pageSize` | `pageSize=50`                   | Rows per page, 1–100 (default 20)                                        |
+
+Rows come **newest first**. Who changed product 5's price last week:
+
+```bash
+curl "http://localhost:5000/api/audit-logs?entity=PRODUCT&entityId=5&from=2026-12-01&to=2026-12-07" \
+  -H "Authorization: Bearer <admin access token>"
+```
+
+```json
+{
+  "data": {
+    "logs": [
+      {
+        "id": 42,
+        "actor_id": 2,
+        "action": "UPDATE",
+        "entity": "PRODUCT",
+        "entity_id": 5,
+        "before": { "selling_price": "10.00" },
+        "after": { "selling_price": "12.00" },
+        "ip": "203.0.113.7",
+        "timestamp": "2026-12-03T08:15:02.118Z",
+        "actor": { "id": 2, "name": "Ama", "email": "ama@example.com" }
+      }
+    ],
+    "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+  }
+}
+```
+
+Errors: an unknown parameter, an unknown `action` or `entity`, an id that is
+not a positive whole number, `entityId` without `entity`, a date that does
+not exist (`2026-02-30`), a date-time without a time zone, `to` before
+`from`, or `pageSize` over 100 is **400** `VALIDATION_ERROR`, with the
+problem in `details`. The log is **read-only**: `POST`, `PUT`, `PATCH` and
+`DELETE` on `/api/audit-logs` (or `/api/audit-logs/:id`) are **405**
+`METHOD_NOT_ALLOWED`. The database also refuses `UPDATE`, `DELETE` and
+`TRUNCATE` on `audit_logs` (a trigger), and a user who has audit rows
+cannot be deleted (`ON DELETE RESTRICT`).
+
+**IP address:** this is `req.ip`. Behind a proxy or load balancer, set
+`TRUST_PROXY` to the number of proxies (e.g. `1`), otherwise every row shows
+the proxy's address. Clients cannot fake it with an `X-Forwarded-For`
+header. It is `null` when unknown.
+
+**For developers:** a new service function that changes data must call
+`recordAudit(tx, { actor, action, entity, entityId, before, after })` from
+`src/services/auditService.js` **with the transaction client `tx`** of the
+change, and pass the actor from the request (`actorFromRequest(req)`, or
+`userId: req.user.id` plus `ip: req.ip`). `test/auditLogs.test.js` lists
+every write route: a new one must be added there (or to its not-audited
+list, with a reason), or the tests fail.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
@@ -620,6 +724,8 @@ new revenue, cost or profit figure, so reports and the dashboard agree.
 | PATCH  | `/api/users/:id/deactivate`                   | ADMIN                                               |
 | PATCH  | `/api/users/:id/activate`                     | ADMIN                                               |
 | POST   | `/api/users/:id/reset-password`               | ADMIN                                               |
+| GET    | `/api/audit-logs`                             | ADMIN                                               |
+| POST, PUT, PATCH, DELETE | `/api/audit-logs` and `/api/audit-logs/:id` (always 405: read-only) | ADMIN       |
 
 There is no public sign-up (`/api/auth/register` was removed) and
 `/api/admin/users` was merged into `/api/users`.
@@ -680,7 +786,7 @@ A failed response always has the same shape:
 | 403    | `FORBIDDEN`                | Your role is not allowed                                                                                                     |
 | 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first                                                           |
 | 404    | `NOT_FOUND`                | Record or route does not exist (also Prisma `P2025`)                                                                         |
-| 405    | `METHOD_NOT_ALLOWED`       | `DELETE` on a sale or purchase (void it instead)                                                                             |
+| 405    | `METHOD_NOT_ALLOWED`       | `DELETE` on a sale or purchase (void it instead); any write to the audit log (it is read-only)                               |
 | 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email, SKU or category name), retired product, not enough stock, already voided, nothing left to return, a database CHECK rule |
 | 500    | `INTERNAL_ERROR`           | Unexpected error; the message is always generic                                                                              |
 
@@ -792,7 +898,7 @@ src/
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js: smoke tests against a running server
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js: smoke tests against a running server
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -846,8 +952,9 @@ It creates a throwaway category and product priced `0.10` / `19.99`, checks
 the prices come back as `"0.10"` / `"19.99"`, that `1.005` is refused, that
 a purchase of 3 × 0.10 + 1 × 0.20 totals exactly `"0.50"` (needs one
 existing supplier, otherwise skipped), and that report and dashboard totals
-are 2-decimal strings. Afterwards it deletes the purchase and retires the
-product and category. It records no sale, because sales cannot be deleted.
+are 2-decimal strings. Afterwards it voids the purchase (which takes its
+stock back out) and retires the product and category. It records no sale,
+because sales cannot be deleted.
 
 **If the money migration stops** with `Money migration stopped, these
 values would not fit DECIMAL(12,2) exactly: …` (Prisma error `P3018`),
@@ -951,6 +1058,26 @@ of the same sale sent at the same moment** give exactly one 200 and one
 409 (stock goes back once), that DELETE is 405 and a money edit is 400,
 that every stock change left a matching movement, and that revenue is
 unchanged.
+
+To check the audit log (after the `audit_logs` migration), with the same
+variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_WRITES=1 npm run smoke:audit
+```
+
+`SMOKE_ALLOW_WRITES=1` is required because the audit rows it causes can
+never be deleted. It creates a throwaway product, changes its price, moves 3
+units in and back out, retires it, and records, edits and deletes one
+expense (no sale or purchase, so revenue and stock totals do not change).
+It checks that each action left exactly one row, as the admin, with the
+exact before and after values (the price change shows only the price), a
+timestamp and an IP; that the actor, action, entity, entity id, date and
+Kigali-day filters and paging work; that bad filters are 400; and that
+writing to or deleting from the log is 405. If every row's IP is the
+proxy's address, set `TRUST_PROXY` (see [Audit log](#audit-log-who-changed-what-and-when)).
 
 ## Code quality
 

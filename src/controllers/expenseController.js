@@ -1,10 +1,15 @@
 const expenseService = require("../services/expenseService");
+const { actorFromRequest } = require("../services/auditService");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
+// Changes are audited as the logged-in user (actorFromRequest).
 
 // CREATE
 const createExpense = async (req, res) => {
-  const expense = await expenseService.createExpense(req.body);
+  const expense = await expenseService.createExpense(
+    req.body,
+    actorFromRequest(req),
+  );
 
   res.status(201).json({
     data: expense,
@@ -31,7 +36,11 @@ const getExpenseById = async (req, res) => {
 
 // UPDATE
 const updateExpense = async (req, res) => {
-  const expense = await expenseService.updateExpense(req.params.id, req.body);
+  const expense = await expenseService.updateExpense(
+    req.params.id,
+    req.body,
+    actorFromRequest(req),
+  );
 
   res.status(200).json({
     data: expense,
@@ -40,7 +49,10 @@ const updateExpense = async (req, res) => {
 
 // DELETE
 const deleteExpense = async (req, res) => {
-  const expense = await expenseService.deleteExpense(req.params.id);
+  const expense = await expenseService.deleteExpense(
+    req.params.id,
+    actorFromRequest(req),
+  );
 
   res.status(200).json({
     data: expense,

@@ -15,9 +15,9 @@
 // - records a purchase of 3 x 0.10 + 1 x 0.20 and checks the total is
 //   exactly "0.50" (it needs an existing supplier; skipped if there is none)
 // - checks report and dashboard totals are 2-decimal strings
-// Clean-up: the purchase is deleted, and the product and category are
-// retired (the API cannot delete them). The product keeps the stock the
-// purchase added; it is retired, so it is never counted.
+// Clean-up: the purchase is voided (purchases are never deleted; voiding
+// also takes the stock it added back out), and the product and category
+// are retired (the API cannot delete them).
 // No sale is recorded: sales cannot be deleted and would change revenue.
 // Exits with code 1 if any check fails.
 
@@ -214,8 +214,11 @@ const main = async () => {
   } finally {
     // ---- Clean-up ----------------------------------------------------------
     if (purchaseId) {
-      const res = await call("DELETE", `/purchase/${purchaseId}`, { token });
-      check("clean-up: delete the purchase", res.status === 200, show(res.body));
+      const res = await call("POST", `/purchase/${purchaseId}/void`, {
+        token,
+        body: { reason: "Smoke test clean-up" },
+      });
+      check("clean-up: void the purchase", res.status === 200, show(res.body));
     }
     if (productId) {
       const res = await call("DELETE", `/products/${productId}`, { token });

@@ -9,6 +9,8 @@ const createSale = async (req, res) => {
   const sale = await saleService.createSale({
     userId: req.user.id,
     items: req.body.items,
+    // For the audit log (req.ip follows the app's trust proxy setting).
+    ip: req.ip,
   });
 
   res.status(201).json({
@@ -23,6 +25,7 @@ const voidSale = async (req, res) => {
     saleId: req.params.id,
     userId: req.user.id,
     reason: req.body.reason,
+    ip: req.ip,
   });
 
   res.status(200).json({ data: sale });
@@ -34,6 +37,7 @@ const createSaleReturn = async (req, res) => {
     userId: req.user.id,
     reason: req.body.reason,
     items: req.body.items,
+    ip: req.ip,
   });
 
   res.status(201).json({ data: saleReturn });
