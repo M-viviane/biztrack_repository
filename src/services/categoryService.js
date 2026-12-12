@@ -1,5 +1,5 @@
 const prisma = require("../config/prisma");
-const { NotFoundError } = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
 
 // Input is already checked by Zod (src/validators/categoryvalidator.js):
 // ids are positive integers, name is non-empty text, unknown fields dropped.
@@ -14,12 +14,39 @@ const activeProducts = {
 
 const categoryNotFound = () => new NotFoundError("Category not found");
 
+// Category names are UNIQUE in the database, for active AND retired
+// categories. Checked here first, ignoring case ("Drinks" = "drinks"), to
+// answer a clear 409. If two requests race past this check, the database
+// constraint still refuses the second one (P2002 -> 409 in errorHandler).
+const checkNameIsFree = async (name, exceptId) => {
+  if (name === undefined) {
+    return;
+  }
+
+  const existing = await prisma.category.findFirst({
+    where: {
+      name: { equals: name, mode: "insensitive" },
+      ...(exceptId !== undefined && { NOT: { id: exceptId } }),
+    },
+  });
+
+  if (!existing) {
+    return;
+  }
+
+  throw new ConflictError(
+    existing.isActive
+      ? `A category named "${existing.name}" already exists`
+      : `A retired category is named "${existing.name}". Choose another name.`,
+  );
+};
+
 // Runs ONE conditional write on an ACTIVE category, so nothing can retire
 // it between a "check" and the "write". If no active category has this id,
 // Prisma throws P2025, which becomes a 404.
 const writeActiveCategory = async (id, data) => {
   try {
-    return await prisma.categories.update({
+    return await prisma.category.update({
       where: { id, isActive: true },
       data,
     });
@@ -34,12 +61,14 @@ const writeActiveCategory = async (id, data) => {
 // =========================
 // CREATE CATEGORY
 // =========================
+// created_at defaults to now() in the database.
 const createCategory = async ({ name, description }) => {
-  return await prisma.categories.create({
+  await checkNameIsFree(name);
+
+  return await prisma.category.create({
     data: {
       name,
       description: description ?? null,
-      created_at: new Date(),
       isActive: true,
     },
   });
@@ -49,7 +78,7 @@ const createCategory = async ({ name, description }) => {
 // GET ALL ACTIVE CATEGORIES
 // =========================
 const getCategories = async () => {
-  return await prisma.categories.findMany({
+  return await prisma.category.findMany({
     where: { isActive: true },
     include: activeProducts,
     orderBy: { id: "asc" },
@@ -60,7 +89,7 @@ const getCategories = async () => {
 // GET CATEGORY BY ID
 // =========================
 const getCategoryById = async (id) => {
-  const category = await prisma.categories.findFirst({
+  const category = await prisma.category.findFirst({
     where: { id, isActive: true },
     include: activeProducts,
   });
@@ -76,13 +105,18 @@ const getCategoryById = async (id) => {
 // UPDATE CATEGORY
 // =========================
 // Only the fields that were sent are changed. Retired categories: 404.
-const updateCategory = async (id, data) => writeActiveCategory(id, data);
+// A new name must not be used by another category (409).
+const updateCategory = async (id, data) => {
+  await checkNameIsFree(data.name, id);
+  return writeActiveCategory(id, data);
+};
 
 // =========================
 // DELETE CATEGORY (SOFT DELETE)
 // =========================
 // The row is kept (isActive = false) so products still point to it.
-const deleteCategory = async (id) => writeActiveCategory(id, { isActive: false });
+const deleteCategory = async (id) =>
+  writeActiveCategory(id, { isActive: false });
 
 module.exports = {
   createCategory,

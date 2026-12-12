@@ -15,14 +15,14 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(supplierRequests.create),
-  supplierController.createSupplier
+  supplierController.createSupplier,
 );
 
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  supplierController.getSuppliers
+  supplierController.getSuppliers,
 );
 
 router.get(
@@ -30,7 +30,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(supplierRequests.byId),
-  supplierController.getSupplierById
+  supplierController.getSupplierById,
 );
 
 module.exports = router;

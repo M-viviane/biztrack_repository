@@ -1,4 +1,9 @@
 const prisma = require("../config/prisma");
+const { formatMoney } = require("../utils/money");
+const { COMPLETED_SALES, getProfitTotals } = require("./salesTotals");
+
+// Money totals are Decimal (never JS floats), returned as "1500.00".
+// They come from salesTotals.js, so they always match the profit report.
 
 const getDashboard = async () => {
   // Total products (retired products are not counted)
@@ -8,29 +13,14 @@ const getDashboard = async () => {
     },
   });
 
-  // Total sales
-  const totalSales = await prisma.sales.count();
-
-  // Total revenue
-  const revenueResult = await prisma.sales.aggregate({
-    _sum: {
-      total_amount: true,
-    },
+  // Total sales (voided sales are kept but not counted)
+  const totalSales = await prisma.sale.count({
+    where: COMPLETED_SALES,
   });
 
-  const totalRevenue = Number(revenueResult._sum.total_amount || 0);
-
-  // Total expenses
-  const expenseResult = await prisma.expense.aggregate({
-    _sum: {
-      amount: true,
-    },
-  });
-
-  const totalExpenses = Number(expenseResult._sum.amount || 0);
-
-  // Profit
-  const profit = totalRevenue - totalExpenses;
+  // Revenue (completed sales minus returns), expenses, cost of goods sold,
+  // gross profit and profit (= gross profit - expenses).
+  const totals = await getProfitTotals();
 
   // Get inventory records of active products only, so retired products
   // do not add to stock totals or trigger low-stock alerts
@@ -48,27 +38,29 @@ const getDashboard = async () => {
   // Total stock
   const totalStock = inventory.reduce(
     (total, item) => total + item.quantity,
-    0
+    0,
   );
 
   // Low stock
   const lowStockProducts = inventory.filter(
-    (item) => item.quantity <= 5
+    (item) => item.quantity <= 5,
   ).length;
 
- const highStockProducts = inventory.filter(
-    (item) => item.quantity >5
+  const highStockProducts = inventory.filter(
+    (item) => item.quantity > 5,
   ).length;
 
   return {
     totalProducts,
     totalSales,
-    totalRevenue,
-    totalExpenses,
-    profit,
+    totalRevenue: formatMoney(totals.revenue),
+    totalExpenses: formatMoney(totals.totalExpenses),
+    costOfGoodsSold: formatMoney(totals.costOfGoodsSold),
+    grossProfit: formatMoney(totals.grossProfit),
+    profit: formatMoney(totals.profit),
     totalStock,
     lowStockProducts,
-    highStockProducts ,
+    highStockProducts,
   };
 };
 

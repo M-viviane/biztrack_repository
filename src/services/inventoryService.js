@@ -1,14 +1,48 @@
 const prisma = require("../config/prisma");
-const {
-  ConflictError,
-  NotFoundError,
-} = require("../utils/AppError");
+const { ConflictError, NotFoundError } = require("../utils/AppError");
+const requireUserId = require("../utils/requireUserId");
+const { takeStock } = require("./stockService");
+const { recordAudit } = require("./auditService");
+
+// Every stock adjustment is written together with its INVENTORY audit row
+// (entity id = the product), in one transaction:
+//   before { quantity }  ->  after { quantity, movement }
+// Both stock changes are single atomic statements, so "before" is exactly
+// the saved quantity minus (stock-in) or plus (stock-out) the quantity
+// moved. ip is the request IP (req.ip).
+const recordStockAudit = (tx, { userId, ip, productId, before, inventory, movement }) =>
+  recordAudit(tx, {
+    actor: { id: userId, ip },
+    action: "UPDATE",
+    entity: "INVENTORY",
+    entityId: productId,
+    before: { quantity: before },
+    after: {
+      quantity: inventory.quantity,
+      movement: {
+        id: movement.id,
+        type: movement.type,
+        quantity: movement.quantity,
+        reference: movement.reference,
+      },
+    },
+  });
+
+// Shown with every movement: who moved the stock (never email/password).
+const movementInclude = {
+  product: true,
+  user: {
+    select: { id: true, name: true },
+  },
+};
 
 // =========================
 // STOCK IN
 // =========================
 // productId and quantity are already positive integers (checked by Zod).
-const stockIn = async ({ productId, quantity, reference }) => {
+// userId must be the logged-in user's id (req.user.id), never from the body.
+const stockIn = async ({ productId, quantity, reference, userId, ip }) => {
+  const movedBy = requireUserId(userId, "move stock");
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
 
@@ -29,45 +63,60 @@ const stockIn = async ({ productId, quantity, reference }) => {
     throw new ConflictError("Product is inactive and cannot receive new stock");
   }
 
-  // Create inventory if it does not exist,
-  // otherwise increase existing stock
-  const inventory = await prisma.inventory.upsert({
-    where: {
-      productId: productIdNumber,
-    },
-    update: {
-      quantity: {
-        increment: quantityNumber,
+  // Transaction: the stock change, its movement and its audit row are
+  // saved together.
+  return prisma.$transaction(async (tx) => {
+    // Create inventory if it does not exist,
+    // otherwise increase existing stock
+    const inventory = await tx.inventory.upsert({
+      where: {
+        productId: productIdNumber,
       },
-      updatedAt: new Date(),
-    },
-    create: {
-      productId: productIdNumber,
-      quantity: quantityNumber,
-    },
-  });
+      update: {
+        quantity: {
+          increment: quantityNumber,
+        },
+      },
+      create: {
+        productId: productIdNumber,
+        quantity: quantityNumber,
+      },
+    });
 
-  // Record stock movement
-  const movement = await prisma.inventoryMovement.create({
-    data: {
-      productId: productIdNumber,
-      quantity: quantityNumber,
-      type: "IN",
-      reference: reference || null,
-    },
-  });
+    // Record stock movement
+    const movement = await tx.inventoryMovement.create({
+      data: {
+        productId: productIdNumber,
+        quantity: quantityNumber,
+        type: "IN",
+        reference: reference || null,
+        userId: movedBy,
+      },
+    });
 
-  return {
-    inventory,
-    movement,
-  };
+    await recordStockAudit(tx, {
+      userId: movedBy,
+      ip,
+      productId: productIdNumber,
+      before: inventory.quantity - quantityNumber,
+      inventory,
+      movement,
+    });
+
+    return {
+      inventory,
+      movement,
+    };
+  });
 };
 
 // =========================
 // STOCK OUT
 // =========================
 // productId and quantity are already positive integers (checked by Zod).
-const stockOut = async ({ productId, quantity, reference }) => {
+// userId must be the logged-in user's id (req.user.id), never from the body.
+const stockOut = async ({ productId, quantity, reference, userId, ip }) => {
+  const movedBy = requireUserId(userId, "move stock");
   const productIdNumber = Number(productId);
   const quantityNumber = Number(quantity);
 
@@ -82,36 +131,19 @@ const stockOut = async ({ productId, quantity, reference }) => {
     throw new NotFoundError("Product not found");
   }
 
-  // Transaction
+  // Transaction: the stock change and its movement are saved together.
   const result = await prisma.$transaction(async (tx) => {
-    // Find inventory
-    const inventory = await tx.inventory.findUnique({
-      where: {
-        productId: productIdNumber,
-      },
+    // Decrease stock atomically (same helper as sales): 409 if there is
+    // not enough, even when another stock-out or sale runs at the same time.
+    await takeStock(tx, {
+      productId: productIdNumber,
+      quantity: quantityNumber,
     });
 
-    if (!inventory) {
-      throw new ConflictError("Inventory record not found");
-    }
-
-    // Prevent negative stock
-    if (inventory.quantity < quantityNumber) {
-      throw new ConflictError(
-        `Insufficient stock. Available quantity: ${inventory.quantity}`
-      );
-    }
-
-    // Decrease stock
-    const updatedInventory = await tx.inventory.update({
+    // The stock as it is now saved (inside the same transaction).
+    const updatedInventory = await tx.inventory.findUnique({
       where: {
         productId: productIdNumber,
-      },
-      data: {
-        quantity: {
-          decrement: quantityNumber,
-        },
-        updatedAt: new Date(),
       },
     });
 
@@ -122,7 +154,17 @@ const stockOut = async ({ productId, quantity, reference }) => {
         quantity: quantityNumber,
         type: "OUT",
         reference: reference || null,
+        userId: movedBy,
       },
+    });
+
+    await recordStockAudit(tx, {
+      userId: movedBy,
+      ip,
+      productId: productIdNumber,
+      before: updatedInventory.quantity + quantityNumber,
+      inventory: updatedInventory,
+      movement,
     });
 
     return {
@@ -173,9 +215,7 @@ const getInventoryByProduct = async (productId) => {
 // =========================
 const getMovements = async () => {
   return await prisma.inventoryMovement.findMany({
-    include: {
-      product: true,
-    },
+    include: movementInclude,
     orderBy: {
       createdAt: "asc",
     },
@@ -190,9 +230,7 @@ const getMovementsByProduct = async (productId) => {
     where: {
       productId: Number(productId),
     },
-    include: {
-      product: true,
-    },
+    include: movementInclude,
     orderBy: {
       createdAt: "asc",
     },

@@ -15,8 +15,7 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 // PUBLIC ROUTES
 // ===============================
 
-// Register
-router.post("/register", validate(authRequests.register), authController.register);
+// No public register: accounts are created by an admin (POST /api/users).
 
 // Login: max 5 attempts per minute per IP + email. The limit runs BEFORE
 // validation, so malformed attempts are counted too.
@@ -24,23 +23,32 @@ router.post(
   "/login",
   loginRateLimit,
   validate(authRequests.login),
-  authController.login
+  authController.login,
 );
 
+// Refresh and logout need no access token (it may already have expired):
+// the refresh token in the body proves who the caller is.
+router.post("/refresh", validate(authRequests.refresh), authController.refresh);
+router.post("/logout", validate(authRequests.logout), authController.logout);
+
+// Change own password. Also allowed while the user still has a temporary
+// password from an admin (every other route answers 403 until then).
+router.post(
+  "/change-password",
+  authMiddleware.allowingPasswordChange,
+  validate(authRequests.changePassword),
+  authController.changePassword,
+);
 
 // ===============================
 // PROTECTED ROUTES
 // ===============================
 
 // Test authentication
-router.get(
-  "/profile",
-  authMiddleware,
-  (req, res) => {
-    res.status(200).json({ data: req.user });
-  }
-);
-
+// (Allowed with a temporary password, so the app can see mustChangePassword.)
+router.get("/profile", authMiddleware.allowingPasswordChange, (req, res) => {
+  res.status(200).json({ data: req.user });
+});
 
 // ===============================
 // ADMIN ROUTE
@@ -54,11 +62,10 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Admin. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 // ===============================
 // MANAGER ROUTE
@@ -72,11 +79,10 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Manager. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 // ===============================
 // STAFF ROUTE
@@ -90,10 +96,9 @@ router.get(
   (req, res) => {
     res.status(200).json({
       message: "Welcome Staff. You have access to this route.",
-      user: req.user
+      user: req.user,
     });
-  }
+  },
 );
-
 
 module.exports = router;

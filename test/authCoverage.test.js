@@ -7,31 +7,42 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 const express = require("express");
 
 // The only routes anyone may call without logging in.
+// Refresh and logout prove who you are with the refresh token instead.
 const PUBLIC_ROUTES = new Set([
   "GET /api/healthroutes/",
-  "POST /api/auth/register",
   "POST /api/auth/login",
+  "POST /api/auth/refresh",
+  "POST /api/auth/logout",
 ]);
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: any database call fails, so nothing real is touched ----
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
-const failingModel = new Proxy({}, {
-  get: () => async () => {
-    throw new Error("fake database");
+const failingModel = new Proxy(
+  {},
+  {
+    get: () => async () => {
+      throw new Error("fake database");
+    },
   },
-});
+);
 require.cache[prismaPath] = {
   id: prismaPath,
   filename: prismaPath,
   loaded: true,
-  exports: new Proxy({}, { get: () => failingModel }),
+  // Except the auth middleware's user lookup, answered by the session helper.
+  exports: new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        name === "user" ? withSessionUsers(failingModel) : failingModel,
+    },
+  ),
 };
 
 // ---- Record where each router is mounted (Express 5 does not keep it) ----
@@ -99,25 +110,33 @@ const call = (key, token) => {
   return fetch(url, { method, headers, body });
 };
 
-const tokenFor = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
-
 // ---- Sanity: the route list is complete --------------------------------
 test("every router mounted in app.js was found", () => {
   const mountedRouters = app.router.stack.filter(
-    (layer) => layer.handle && Array.isArray(layer.handle.stack)
+    (layer) => layer.handle && Array.isArray(layer.handle.stack),
   );
   assert.equal(mounts.length, mountedRouters.length);
   assert.ok(routes.length > 30, `found only ${routes.length} routes`);
 });
 
 // ---- Criterion 2: every non-public route uses authMiddleware -----------
-test("every route except health/auth login+register uses authMiddleware", () => {
+test("every route except the public ones uses authMiddleware", () => {
   const missing = routes
     .filter((r) => !PUBLIC_ROUTES.has(r.key))
-    .filter((r) => !r.handlers.includes(authMiddleware))
+    .filter(
+      (r) =>
+        !r.handlers.includes(authMiddleware) &&
+        // change-password / profile: same checks, but allowed while the
+        // user still has a temporary password
+        !r.handlers.includes(authMiddleware.allowingPasswordChange),
+    )
     .map((r) => r.key);
 
-  assert.deepEqual(missing, [], `routes without authMiddleware:\n${missing.join("\n")}`);
+  assert.deepEqual(
+    missing,
+    [],
+    `routes without authMiddleware:\n${missing.join("\n")}`,
+  );
 });
 
 test("every protected route really answers 401 without a token", async () => {
@@ -131,7 +150,8 @@ test("every protected route really answers 401 without a token", async () => {
 });
 
 // ---- Criterion 1: all report routes require ADMIN or MANAGER -----------
-const reportRoutes = () => routes.filter((r) => r.key.includes(" /api/reports/"));
+const reportRoutes = () =>
+  routes.filter((r) => r.key.includes(" /api/reports/"));
 
 test("there are report routes to check", () => {
   assert.ok(reportRoutes().length >= 4);
@@ -150,7 +170,10 @@ test("ADMIN and MANAGER get past the role check on every report route", async ()
       const res = await call(r.key, tokenFor(role));
       // The fake database makes the controller fail with 500, which proves
       // the request got through authMiddleware and roleMiddleware.
-      assert.ok(![401, 403].includes(res.status), `${role} ${r.key} -> ${res.status}`);
+      assert.ok(
+        ![401, 403].includes(res.status),
+        `${role} ${r.key} -> ${res.status}`,
+      );
     }
   }
 });

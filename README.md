@@ -71,11 +71,11 @@ Invalid configuration, the app will not start:
 
 ```bash
 npm run db:migrate   # create the tables
-npm run db:seed      # add the ADMIN, MANAGER and STAFF roles
+npm run db:seed      # add the ADMIN, MANAGER and STAFF roles and the first admin
 ```
 
-The seed is safe to run more than once. Sign-up needs the `STAFF` role, so
-run it before registering users.
+The seed is safe to run more than once: it only creates what is missing and
+never changes an existing user.
 
 ### 5. Run
 
@@ -93,49 +93,63 @@ curl http://localhost:5000/api/healthroutes
 
 ### 6. Create the first admin
 
-Everyone who registers gets the **STAFF** role. To make the first admin,
-register normally, then change that user's role in the database:
+There is **no public sign-up**: only an admin can create accounts. The first
+admin (the business owner) is created by the seed from these variables:
 
-```sql
-UPDATE users
-SET role_id = (SELECT id FROM roles WHERE name = 'ADMIN')
-WHERE email = 'you@example.com';
+| Variable              | What it is                                 |
+| --------------------- | ------------------------------------------ |
+| `SEED_ADMIN_EMAIL`    | The owner's email                          |
+| `SEED_ADMIN_PASSWORD` | Their password, **at least 12 characters** |
+| `SEED_ADMIN_NAME`     | Optional, default `Owner`                  |
+
+```bash
+SEED_ADMIN_EMAIL=owner@shop.com SEED_ADMIN_PASSWORD='a-long-secret-password' npm run db:seed
 ```
 
-Log in again afterwards so your new token carries the ADMIN role.
+It is skipped if an admin already exists, and a bad value stops it with a
+clear message. Remove `SEED_ADMIN_PASSWORD` from the environment afterwards.
+That admin then creates everyone else (see [Managing users](#managing-users-admin)).
 
 ## npm scripts
 
-| Script                   | What it does                                                 |
-| ------------------------ | ------------------------------------------------------------ |
-| `npm start`              | Start the server                                             |
-| `npm run dev`            | Start with nodemon (auto-restart)                            |
-| `npm test`               | Run all tests                                                |
-| `npm run lint`           | Check code with ESLint and formatting with Prettier          |
-| `npm run lint:fix`       | Fix what ESLint and Prettier can fix                         |
-| `npm run format`         | Format all files with Prettier                               |
-| `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)          |
-| `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma` |
-| `npm run db:seed`        | Add the roles the app needs                                  |
+| Script                   | What it does                                                       |
+| ------------------------ | ------------------------------------------------------------------ |
+| `npm start`              | Start the server                                                   |
+| `npm run dev`            | Start with nodemon (auto-restart)                                  |
+| `npm test`               | Run all tests                                                      |
+| `npm run lint`           | Check code with ESLint and formatting with Prettier                |
+| `npm run lint:fix`       | Fix what ESLint and Prettier can fix                               |
+| `npm run format`         | Format all files with Prettier                                     |
+| `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)                |
+| `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma`       |
+| `npm run db:seed`        | Add the roles and the first admin (see step 6)                     |
+| `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
+| `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
+| `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
+| `npm run smoke:stock`    | Check on a running server that stock is never oversold (see Testing) |
+| `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
+| `npm run smoke:void`     | Smoke-test voids and returns on a running server (see Testing)     |
+| `npm run smoke:audit`    | Smoke-test the audit log on a running server (see Testing)         |
 
 ## Using the API
 
 ### Log in
 
-```bash
-# 1. Register (new users get the STAFF role; password: 8+ characters)
-curl -X POST http://localhost:5000/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Ama","email":"ama@example.com","password":"a-good-password"}'
+Accounts are created by an admin (see [Managing users](#managing-users-admin)).
 
-# 2. Log in to get a token
+```bash
+# Log in to get an access token and a refresh token
 curl -X POST http://localhost:5000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ama@example.com","password":"a-good-password"}'
-# {"data":{"user":{...},"token":"eyJ..."}}
+# {"data":{"user":{...},"accessToken":"eyJ...","refreshToken":"q3V...","expiresIn":900}}
 ```
 
-Send the token on every other request. It is valid for **1 day**.
+Emails are trimmed and lower-cased, so ` Ama@Example.com` and
+`ama@example.com` are the same account.
+
+Send the **access token** on every other request. It is valid for
+**15 minutes**.
 
 ```bash
 curl http://localhost:5000/api/products \
@@ -144,6 +158,93 @@ curl http://localhost:5000/api/products \
 
 Without a valid token you get **401**. With a role that is not allowed you
 get **403**.
+
+### Stay logged in: refresh and log out
+
+When the access token expires (401), swap the **refresh token** for a new
+pair. Each refresh token works **once**: always keep the new one.
+
+```bash
+curl -X POST http://localhost:5000/api/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"q3V..."}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"Zx9...","expiresIn":900}}
+
+# Log out: ends this login (no access token needed). Always 204.
+curl -X POST http://localhost:5000/api/auth/logout \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"Zx9..."}'
+```
+
+| Token         | Lifetime                                               | Stored                                                                   |
+| ------------- | ------------------------------------------------------ | ------------------------------------------------------------------------ |
+| Access token  | 15 minutes                                             | By the client only. A JWT with just `sub` (user id) and `tokenVersion`   |
+| Refresh token | 7 days, renewed on each use (`REFRESH_TOKEN_TTL_DAYS`) | By the client; the database keeps only a SHA-256 hash (`refresh_tokens`) |
+
+- **Reuse is detected.** Using a refresh token a second time (for example a
+  stolen copy) is refused and ends that whole login, so the thief and the real
+  user both have to log in again. The user's other devices stay logged in.
+- **The user is checked on every request.** The auth middleware loads the
+  user from the database, so a role change applies at once, and a
+  deactivated user, or a token issued before their access was revoked, gets
+  **401**.
+- Passwords are hashed with **bcrypt, cost 12**. Older cost-10 hashes are
+  upgraded automatically the next time that user logs in.
+
+### Managing users (ADMIN)
+
+Only an ADMIN can create accounts and set roles. Everything is under
+`/api/users` (the old `/api/admin/users` is gone; `GET /api/users` replaces it).
+
+| Do this                   | Request                              | Body                          |
+| ------------------------- | ------------------------------------ | ----------------------------- |
+| List users                | `GET /api/users`                     |                               |
+| See one user              | `GET /api/users/:id`                 |                               |
+| Create a user             | `POST /api/users`                    | `{ "name", "email", "role" }` |
+| Change a role             | `PATCH /api/users/:id/role`          | `{ "role" }`                  |
+| Deactivate (someone left) | `PATCH /api/users/:id/deactivate`    |                               |
+| Reactivate                | `PATCH /api/users/:id/activate`      |                               |
+| Force a password reset    | `POST /api/users/:id/reset-password` |                               |
+
+`role` is `ADMIN`, `MANAGER` or `STAFF`.
+
+```bash
+curl -X POST http://localhost:5000/api/users \
+  -H "Authorization: Bearer <admin access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Ama","email":"ama@example.com","role":"STAFF"}'
+# {"data":{"user":{"id":12,...,"mustChangePassword":true},"temporaryPassword":"kP3x..."}}
+```
+
+- **Temporary passwords.** Creating a user and forcing a reset both return a
+  `temporaryPassword` **once**: give it to the person privately. With it they
+  can log in, but every request except `GET /api/auth/profile` and
+  `POST /api/auth/change-password` gets **403 `PASSWORD_CHANGE_REQUIRED`**
+  until they choose their own password.
+- **Change a role**: applies on the user's next request, no new login needed.
+- **Deactivate** takes effect **immediately**, in one transaction: the user is
+  marked inactive, their `tokenVersion` is raised (every access token they hold
+  stops working on their next request) and all their refresh tokens are
+  revoked. They cannot log in. Their sales, purchases and stock movements are
+  kept. **Reactivate** lets them log in again; old tokens stay invalid.
+- **Force a password reset**: new temporary password, the user is logged out
+  everywhere, and the old password stops working.
+- An admin cannot change their own role, deactivate themselves or reset their
+  own password this way (**409**), so there is always at least one admin.
+
+### Change your own password
+
+```bash
+curl -X POST http://localhost:5000/api/auth/change-password \
+  -H "Authorization: Bearer eyJ..." \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"kP3x...","newPassword":"my-own-password"}'
+# {"data":{"accessToken":"eyJ...","refreshToken":"...","expiresIn":900}}
+```
+
+The new password needs 8-72 characters and must differ from the current one.
+A wrong current password is **400 `BAD_REQUEST`**. All your other sessions
+are logged out; keep the new tokens from the response.
 
 ### Record a sale
 
@@ -156,59 +257,480 @@ curl -X POST http://localhost:5000/api/sales \
   -d '{"items":[{"productId":1,"quantity":2}]}'
 ```
 
+Send only `productId` and `quantity` for each item. **Prices, costs and the
+total always come from the database**: anything else in the body
+(`unitPrice`, `unit_price`, `unit_cost`, `total_amount`, `userId`, …) is
+ignored.
+
+- **The same product on two lines is merged** into one line with the total
+  quantity, and the stock is checked for that total. Together the quantities
+  must still fit the column (else **400**).
+- An unknown product is **404**; a retired product, a product with no
+  selling price, or not enough stock is **409**. Nothing is saved then.
+- **Each line keeps the cost at the time of sale** in `unit_cost` (the
+  product's `cost_price` at checkout). Changing a product's cost later does
+  not change past sales, so profit stays right. `unit_cost` is `null` when
+  the cost is not known: sales recorded before this was added, or a product
+  with no `cost_price`.
+
+```json
+{ "sale_id": 12, "product_id": 1, "quantity": 3, "unit_price": "500.00", "total_price": "1500.00", "unit_cost": "300.00" }
+```
+
+`GET /api/reports/profit` uses those saved costs (money fields are
+2-decimal strings, see below):
+
+| Field                   | Meaning                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `grossSales`            | Sum of the totals of `COMPLETED` sales (voided sales are left out)                       |
+| `returns`               | Refunds of partial returns on those sales                                                |
+| `revenue`               | `grossSales - returns`                                                                   |
+| `totalExpenses`         | Sum of all expenses                                                                      |
+| `costOfGoodsSold`       | Sum of `(quantity - returned_quantity) × unit_cost` over lines of completed sales with a known cost |
+| `grossProfit`           | `revenue - costOfGoodsSold`                                                              |
+| `profit`                | `grossProfit - totalExpenses` (= revenue − cost of goods sold − expenses)                |
+| `salesLinesWithoutCost` | Lines of completed sales, not fully returned, with no saved cost; left out of `costOfGoodsSold` (a count) |
+
+`profit` used to be `revenue - totalExpenses`. Since the voids and returns
+change it also subtracts the cost of goods sold, so it is the real net
+profit. The dashboard uses the same numbers (`src/services/salesTotals.js`).
+
+**For developers:** a sale loads all its products with one
+`findMany({ where: { id: { in: [...] } } })`. Do not look products up one
+by one in a loop.
+
+### Money: exact, with two decimals
+
+Every price and total is stored **exactly** as `DECIMAL(12,2)` (up to
+9,999,999,999.99) and calculated without floating point, so reports match
+receipts. Why: [ADR 0001](docs/adr/0001-money-as-decimal.md).
+
+**Responses send money as a string with exactly 2 decimals.** A price that
+is not set is `null`.
+
+```json
+{
+  "data": {
+    "id": 1,
+    "name": "Soap",
+    "cost_price": "300.00",
+    "selling_price": "500.00"
+  }
+}
+```
+
+| Where                | Money fields                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| Products             | `cost_price`, `selling_price`                                       |
+| Sales                | `total_amount`; each of `sale_items`: `unit_price`, `total_price`, `unit_cost` |
+| Sale returns         | `total_amount`; each of `sale_return_items`: `unit_price`, `total_price` |
+| Purchases            | `total_amount`; each of `purchase_items`: `unit_cost`, `total_cost` |
+| Expenses             | `amount`                                                            |
+| `GET /api/reports/…` | `totalSales`, `totalReturns`, `netSales`, `totalAmount`, `returnedAmount`, `netAmount`, `totalExpenses`, `revenue`, `grossSales`, `returns`, `profit`, `costOfGoodsSold`, `grossProfit` |
+| `GET /api/dashboard` | `totalRevenue`, `totalExpenses`, `costOfGoodsSold`, `grossProfit`, `profit` |
+
+Show these strings as they are, or parse them with a decimal library.
+Do not turn them into JavaScript numbers to add them up.
+
+**Sending money** (`cost_price`, `selling_price`, `unitCost`, `amount`):
+a number (`19.99`) or a string (`"19.99"`).
+
+| Rule                                          | Example refused (400 `VALIDATION_ERROR`) |
+| --------------------------------------------- | ---------------------------------------- |
+| At most 2 decimals (refused, never rounded)   | `1.005`                                  |
+| At most 10 digits before the point            | `12345678901`                            |
+| Not negative; an expense `amount` must be > 0 | `-1`, expense `0`                        |
+| Plain digits only                             | `"1e3"`, `"1,50"`, `"abc"`, `true`       |
+
+RWF has no cents in daily use, so whole numbers (`1500`) are fine; they are
+returned as `"1500.00"`.
+
+A total too large for the column is refused: a purchase with **400**
+`VALIDATION_ERROR` (field `items` or `items.N`), a sale with **409**
+`CONFLICT` (its total depends on the stored prices).
+
+> **Breaking change:** these fields used to be JSON numbers (`500`). Update
+> clients that compare or add them as numbers.
+
+**For developers:** never add or multiply money with `Number`, `+` or `*`.
+Use `src/utils/money.js` (`toMoney`, `lineTotal`, `sumMoney`,
+`formatMoney`), which uses Prisma's `Decimal`. Validate money input with
+`money()` from `src/validators/common.js`. Any `Decimal` in a response is
+formatted for you by the app's JSON replacer.
+
+### Database rules
+
+The database itself refuses bad data, even if something gets past the API.
+Why and how: [ADR 0002](docs/adr/0002-consistent-constrained-schema.md).
+
+| Rule                                                               | Answer if broken                          |
+| ------------------------------------------------------------------ | ----------------------------------------- |
+| Names (categories, products, suppliers, roles, users) are required | 400 from Zod                              |
+| Sale and purchase lines need a product and a quantity > 0          | 400 from Zod                              |
+| Stock never goes below 0                                           | 409 `Insufficient stock…`                 |
+| Prices, costs and totals are never negative; expenses are > 0      | 400 from Zod                              |
+| A category name is used once (ignoring case, retired ones too)     | 409 `A category named "…" already exists` |
+
+Zod and the services check these first. If a request still breaks one
+(for example two sales of the last item at the same moment), the database
+CHECK constraint stops it and the API answers **409 `CONFLICT`**, with the
+constraint in `details`:
+
+```json
+{
+  "error": {
+    "code": "CONFLICT",
+    "message": "Insufficient stock: stock cannot go below 0",
+    "details": { "constraint": "inventory_quantity_check" }
+  }
+}
+```
+
+Dates are filled in by the database: every record's `created_at` (and a
+sale's `sale_date`, a purchase's `purchase_date`) defaults to the moment it
+is saved, and `updatedAt` / `updated_at` change on every edit. All are
+ISO 8601 strings with a time zone. Suppliers now have a `created_at` too.
+
+> **Breaking change:** a purchase returns `purchase_date` instead of the
+> misspelt `purchase_datee`. All other response keys are unchanged.
+
+Old sales and purchases recorded before attribution may still have no
+`user_id` or `supplier_id` (`users` / `suppliers` is `null`). New ones
+always have both.
+
+**For developers:**
+
+- Models are PascalCase and tables snake_case:
+  `prisma.category`, `prisma.product`, `prisma.purchase`,
+  `prisma.purchaseItem`, `prisma.sale`, `prisma.saleItem`,
+  `prisma.supplier`, `prisma.role`, `prisma.user`, `prisma.inventory`,
+  `prisma.inventoryMovement`, `prisma.expense`, `prisma.refreshToken`.
+  Field and relation names (`isActive`, `purchase_items`, `suppliers`) are
+  the API's keys and map to snake_case columns with `@map`.
+- Do not set `created_at`, `sale_date`, `purchase_date` or `updatedAt` in
+  code; the database and Prisma do it.
+- CHECK constraints are not in `schema.prisma` (Prisma cannot describe
+  them); they are in the migration. A new one also needs a message in
+  `CHECK_MESSAGES` (`src/middleware/errorHandler.js`) and a line in
+  `test/schema.test.js`.
+- A migration that renames a column must be written by hand: Prisma would
+  drop the column and re-create it, losing the data.
+
+### Who made each record
+
+Every sale, purchase and stock movement is recorded for the **logged-in
+user** (the one in the token). A `userId` sent in the request body is
+ignored, so nobody can record something in another person's name.
+
+| Record                                   | Saved as                      | Set from      |
+| ---------------------------------------- | ----------------------------- | ------------- |
+| Sale (`POST /api/sales`)                 | `sales.user_id`               | the token     |
+| Purchase (`POST /api/purchase`)          | `purchases.user_id`           | the token     |
+| Stock in / out (`POST /api/inventory/…`) | `inventory_movements.user_id` | the token     |
+| Stock moved by a sale or purchase        | `inventory_movements.user_id` | same as above |
+| Void of a sale or purchase               | `voided_by` and the movements' `user_id` | the token |
+| Partial return of a sale                 | `sale_returns.user_id` and the movements' `user_id` | the token |
+
+- `POST /api/purchase` takes `{ "supplierId": 1, "items": [...] }`; it no
+  longer needs a `userId`.
+- `PUT /api/purchase/:id` can only change the supplier
+  (`{ "supplierId": 2 }`). Who recorded the purchase never changes (a
+  `userId` in the body is ignored). Money, items, status or void fields get
+  **400** (see [Correcting mistakes](#correcting-mistakes-voids-and-returns)).
+- `GET /api/inventory/movements` shows who moved the stock as
+  `"user": { "id": 7, "name": "Ama" }`. Movements recorded before this
+  feature have `"user": null`.
+
+### Stock is never oversold
+
+Two cashiers can check out the last item at the same moment: only one
+sale gets it. The other gets **409**:
+
+```json
+{ "error": { "code": "CONFLICT", "message": "Insufficient stock for product 1. Available quantity: 0", "details": null } }
+```
+
+- A sale is **all or nothing**. If any product is short, nothing is sold,
+  no stock is taken and no sale is saved. The same product on two lines is
+  checked for the total.
+- `POST /api/inventory/stock-out` follows the same rule (409 if there is not
+  enough; the message names the product).
+- The database refuses negative stock too (`CHECK (quantity >= 0)`). If
+  that ever fires, the API answers **409** `Insufficient stock: stock cannot
+  go below 0`, with the constraint in `details`.
+
+**For developers:** never read the stock and then write it. Take stock only
+through `src/services/stockService.js`:
+
+- `takeStock(db, { productId, quantity })` runs one atomic
+  `updateMany({ where: { productId, quantity: { gte: quantity } }, data: { quantity: { decrement: quantity } } })`.
+  If it changes no row (`count = 0`) it throws a 409, which undoes the
+  surrounding transaction.
+- `takeStockForLines(db, lines)` does the same for a whole sale: repeated
+  products are added up, and products are taken in id order so two sales
+  can never deadlock each other.
+- Pass `tx` (the transaction) as `db`, so the stock and the records that go
+  with it are saved together.
+- Voiding a purchase takes its stock back out with `takeStockForLines` too.
+
+### Correcting mistakes: voids and returns
+
+Sales and purchases are **never deleted, and their money is never edited**.
+A mistake is corrected with a visible reversal, so the books always balance
+and the history stays complete.
+
+Every sale and purchase has a `status`:
+
+| Field         | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `status`      | `COMPLETED` (normal) or `VOIDED` (cancelled, kept for history) |
+| `voided_by`   | Id of the user who voided it (taken from the token)            |
+| `voided_at`   | When it was voided (set by the server)                         |
+| `void_reason` | Why (not blank, at most 500 characters; stored trimmed)        |
+
+The database refuses a `VOIDED` row without all three details, and a
+`COMPLETED` row with any of them. Clients can never set these fields
+directly: they are stripped from void bodies and refused by `PUT`.
+
+**Void a sale or a purchase** (ADMIN, MANAGER):
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/void \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Rang up the wrong customer"}'
+```
+
+`POST /api/purchase/:id/void` works the same way. Each runs in **one
+transaction** that first locks the sale or purchase row:
+
+- **Sale:** every unit still with the customer (`quantity - returned_quantity`
+  per line) goes back into stock with an `IN` movement (reference
+  `SALE-<id>-VOID`). Units already returned are not added twice.
+- **Purchase:** the stock it added is taken back out with the atomic stock
+  helper, and one `OUT` movement per product (reference
+  `PURCHASE-<id>-VOID`). If some of that stock has already been sold, the
+  void is refused with **409** and nothing changes, for any product:
+
+  ```json
+  { "error": { "code": "CONFLICT", "message": "Cannot void purchase 7: insufficient stock for product 3 (required 10, available 6)", "details": { "productId": 3, "required": 10, "available": 6 } } }
+  ```
+
+- An unknown id is **404**. Voiding twice is **409**. A voided purchase
+  cannot be edited (**409**), and a voided sale cannot take returns (**409**).
+- Voided records stay in `GET` lists, with `status`, `void_reason` and
+  `voidedBy: { id, name }`. Reports and the dashboard leave them out.
+
+**Partial return of a sale** (ADMIN, MANAGER): some units come back, and the
+sale stays `COMPLETED`.
+
+```bash
+curl -X POST http://localhost:5000/api/sales/12/returns \
+  -H "Authorization: Bearer eyJ..." -H "Content-Type: application/json" \
+  -d '{"reason":"Damaged in the box","items":[{"saleItemId":31,"quantity":1}]}'
+```
+
+- Lines are named by **sale line id** (`sale_items[].id` from
+  `GET /api/sales/:id`). The same line twice in one request is added up.
+- The refund is the quantity times the price the line was sold at
+  (Decimal, exact). Prices or totals sent by the client are ignored.
+- You cannot return more than is left on a line, counting earlier returns
+  (**409**, `details` gives `saleItemId`, `requested` and `returnable`). A
+  line from another sale is **404**.
+- The units go back into stock with `IN` movements (reference
+  `SALE-<id>-RETURN-<returnId>`). Each line's `returned_quantity` goes up,
+  and the return appears under `sale_returns` on the sale. The sale and its
+  lines are never rewritten.
+
+**No deletes:** `DELETE /api/purchase/:id` and `DELETE /api/sales/:id`
+answer **405** `METHOD_NOT_ALLOWED` and point to `/void`.
+
+**Reports:** revenue counts only `COMPLETED` sales, minus the refunds of
+their returns; cost of goods sold leaves out voided sales and returned
+units (see the profit table above). `GET /api/reports/revenue` returns
+`revenue` (net), `grossSales` and `returns`. `/sales-summary` adds
+`totalReturns`, `netSales` and `numberOfReturns`, and each day adds
+`numberOfReturns`, `returnedAmount` and `netAmount`; returns are counted on
+the day they happen (Africa/Kigali). The dashboard's `totalSales`,
+`totalRevenue`, `costOfGoodsSold`, `grossProfit` and `profit` follow the
+same rules.
+
+**For developers:** voids and returns lock the sale or purchase row
+(`SELECT ... FOR UPDATE`, in `src/services/recordLocks.js`) before they read
+it. Two at once on the same record therefore run one after the other, and
+stock is never reversed twice. Use `src/services/salesTotals.js` for any
+new revenue, cost or profit figure, so reports and the dashboard agree.
+
+### Audit log: who changed what, and when
+
+Every change to the records below writes **one audit row**: who did it (the
+logged-in user, never a user id from the body), what it was before, what it
+is now, the IP address and the time. The row is saved **in the same
+transaction** as the change: if it cannot be saved, the change is rolled
+back, so nothing changes without a record. Design:
+[ADR 0003](docs/adr/0003-audit-log.md).
+
+| Action                                         | `entity`      | `action` | `before` → `after`                                   |
+| ---------------------------------------------- | ------------- | -------- | ---------------------------------------------------- |
+| Create a product                               | `PRODUCT`     | CREATE   | `null` → the new product                             |
+| Edit a product (name, SKU, **prices**, …)      | `PRODUCT`     | UPDATE   | only the fields that changed                         |
+| Retire / restore a product                     | `PRODUCT`     | UPDATE   | `{ isActive: true }` → `{ isActive: false }` (or back) |
+| Create a user                                  | `USER`        | CREATE   | `null` → name, email, role, isActive, mustChangePassword |
+| Change a role, deactivate, activate            | `USER`        | UPDATE   | the field that changed (`role`, `isActive`)          |
+| Force a password reset                         | `USER`        | UPDATE   | `{ mustChangePassword }` → `{ mustChangePassword: true, passwordReset: true }` |
+| Record a sale                                  | `SALE`        | CREATE   | `null` → the sale and its lines (price, cost)        |
+| Void a sale                                    | `SALE`        | VOID     | status and void details, plus the stock put back     |
+| Partial return                                 | `SALE_RETURN` | CREATE   | `null` → the return, its lines and refund            |
+| Record a purchase                              | `PURCHASE`    | CREATE   | `null` → the purchase and its lines                  |
+| Change a purchase's supplier                   | `PURCHASE`    | UPDATE   | `{ supplier_id }` → `{ supplier_id }`                |
+| Void a purchase                                | `PURCHASE`    | VOID     | status and void details, plus the stock taken out    |
+| Record / edit an expense                       | `EXPENSE`     | CREATE / UPDATE | `null` → the expense / only the fields that changed |
+| Delete an expense                              | `EXPENSE`     | DELETE   | the whole expense → `null`                           |
+| Stock in / stock out                           | `INVENTORY`   | UPDATE   | `{ quantity }` → `{ quantity, movement }` (`entity_id` is the product) |
+
+Money is stored as `"12.50"` strings, dates as ISO strings. Rows **never**
+contain a password, password hash, temporary password, token or
+`tokenVersion`. Categories, suppliers, logins, logouts and changing your own
+password are not audited. A request that is refused (4xx) changes nothing
+and writes no row; neither does an update that changes no value (the same
+values sent again, re-activating an active user, the same role or
+supplier). Deactivating a user who is already inactive changes nothing at
+all (no new token revocation either) and writes no row. A password reset is
+always logged.
+
+**Reading the log (ADMIN only):** `GET /api/audit-logs`. MANAGER and STAFF
+get **403**, no token **401**. All query parameters are optional:
+
+| Parameter  | Example                         | Meaning                                                                  |
+| ---------- | ------------------------------- | ------------------------------------------------------------------------ |
+| `actorId`  | `actorId=2`                     | Changes made by this user                                                |
+| `action`   | `action=VOID`                   | `CREATE`, `UPDATE`, `VOID` or `DELETE`                                   |
+| `entity`   | `entity=PRODUCT`                | `PRODUCT`, `USER`, `SALE`, `SALE_RETURN`, `PURCHASE`, `EXPENSE`, `INVENTORY` |
+| `entityId` | `entity=PRODUCT&entityId=5`     | One record. Needs `entity` (ids repeat across tables)                   |
+| `from`     | `from=2026-12-01`               | From the start of that day in Kigali, or an exact time: `from=2026-12-01T08:00:00Z` |
+| `to`       | `to=2026-12-01`                 | Until the end of that day in Kigali, or up to an exact time (included)  |
+| `page`     | `page=2`                        | Page number, from 1 (default 1)                                          |
+| `pageSize` | `pageSize=50`                   | Rows per page, 1–100 (default 20)                                        |
+
+Rows come **newest first**. Who changed product 5's price last week:
+
+```bash
+curl "http://localhost:5000/api/audit-logs?entity=PRODUCT&entityId=5&from=2026-12-01&to=2026-12-07" \
+  -H "Authorization: Bearer <admin access token>"
+```
+
+```json
+{
+  "data": {
+    "logs": [
+      {
+        "id": 42,
+        "actor_id": 2,
+        "action": "UPDATE",
+        "entity": "PRODUCT",
+        "entity_id": 5,
+        "before": { "selling_price": "10.00" },
+        "after": { "selling_price": "12.00" },
+        "ip": "203.0.113.7",
+        "timestamp": "2026-12-03T08:15:02.118Z",
+        "actor": { "id": 2, "name": "Ama", "email": "ama@example.com" }
+      }
+    ],
+    "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+  }
+}
+```
+
+Errors: an unknown parameter, an unknown `action` or `entity`, an id that is
+not a positive whole number, `entityId` without `entity`, a date that does
+not exist (`2026-02-30`), a date-time without a time zone, `to` before
+`from`, or `pageSize` over 100 is **400** `VALIDATION_ERROR`, with the
+problem in `details`. The log is **read-only**: `POST`, `PUT`, `PATCH` and
+`DELETE` on `/api/audit-logs` (or `/api/audit-logs/:id`) are **405**
+`METHOD_NOT_ALLOWED`. The database also refuses `UPDATE`, `DELETE` and
+`TRUNCATE` on `audit_logs` (a trigger), and a user who has audit rows
+cannot be deleted (`ON DELETE RESTRICT`).
+
+**IP address:** this is `req.ip`. Behind a proxy or load balancer, set
+`TRUST_PROXY` to the number of proxies (e.g. `1`), otherwise every row shows
+the proxy's address. Clients cannot fake it with an `X-Forwarded-For`
+header. It is `null` when unknown.
+
+**For developers:** a new service function that changes data must call
+`recordAudit(tx, { actor, action, entity, entityId, before, after })` from
+`src/services/auditService.js` **with the transaction client `tx`** of the
+change, and pass the actor from the request (`actorFromRequest(req)`, or
+`userId: req.user.id` plus `ip: req.ip`). `test/auditLogs.test.js` lists
+every write route: a new one must be added there (or to its not-audited
+list, with a reason), or the tests fail.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
 
-| Method | Path                                          | Who can call it    |
-| ------ | --------------------------------------------- | ------------------ |
-| GET    | `/api/healthroutes`                           | Public             |
-| POST   | `/api/auth/register`                          | Public             |
-| POST   | `/api/auth/login`                             | Public             |
-| GET    | `/api/auth/profile`                           | Any logged-in user |
-| GET    | `/api/products`                               | Everyone           |
-| GET    | `/api/products/:id`                           | Everyone           |
-| POST   | `/api/products`                               | ADMIN, MANAGER     |
-| PUT    | `/api/products/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/products/:id`                           | ADMIN              |
-| PATCH  | `/api/products/:id/restore`                   | ADMIN              |
-| GET    | `/api/inventory`                              | Everyone           |
-| GET    | `/api/inventory/product/:productId`           | Everyone           |
-| GET    | `/api/inventory/movements`                    | Everyone           |
-| GET    | `/api/inventory/movements/product/:productId` | Everyone           |
-| POST   | `/api/inventory/stock-in`                     | ADMIN, MANAGER     |
-| POST   | `/api/inventory/stock-out`                    | ADMIN, MANAGER     |
-| GET    | `/api/suppliers`                              | Everyone           |
-| GET    | `/api/suppliers/:id`                          | Everyone           |
-| POST   | `/api/suppliers`                              | ADMIN, MANAGER     |
-| GET    | `/api/category`                               | ADMIN, MANAGER     |
-| GET    | `/api/category/:id`                           | ADMIN, MANAGER     |
-| POST   | `/api/category`                               | ADMIN, MANAGER     |
-| PUT    | `/api/category/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/category/:id`                           | ADMIN              |
-| GET    | `/api/purchase`                               | Everyone           |
-| GET    | `/api/purchase/:id`                           | Everyone           |
-| POST   | `/api/purchase`                               | ADMIN, MANAGER     |
-| PUT    | `/api/purchase/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/purchase/:id`                           | ADMIN              |
-| GET    | `/api/sales`                                  | Everyone           |
-| GET    | `/api/sales/:id`                              | Everyone           |
-| POST   | `/api/sales`                                  | Everyone           |
-| GET    | `/api/expenses`                               | ADMIN, MANAGER     |
-| GET    | `/api/expenses/:id`                           | ADMIN, MANAGER     |
-| POST   | `/api/expenses`                               | ADMIN, MANAGER     |
-| PUT    | `/api/expenses/:id`                           | ADMIN, MANAGER     |
-| DELETE | `/api/expenses/:id`                           | ADMIN              |
-| GET    | `/api/reports/sales-summary`                  | ADMIN, MANAGER     |
-| GET    | `/api/reports/expense-summary`                | ADMIN, MANAGER     |
-| GET    | `/api/reports/revenue`                        | ADMIN, MANAGER     |
-| GET    | `/api/reports/profit`                         | ADMIN, MANAGER     |
-| GET    | `/api/dashboard`                              | ADMIN, MANAGER     |
-| GET    | `/api/users`                                  | ADMIN              |
-| GET    | `/api/users/:id`                              | ADMIN              |
-| GET    | `/api/admin/users`                            | ADMIN              |
+| Method | Path                                          | Who can call it                                     |
+| ------ | --------------------------------------------- | --------------------------------------------------- |
+| GET    | `/api/healthroutes`                           | Public                                              |
+| POST   | `/api/auth/login`                             | Public                                              |
+| POST   | `/api/auth/refresh`                           | Public (refresh token in body)                      |
+| POST   | `/api/auth/logout`                            | Public (refresh token in body)                      |
+| GET    | `/api/auth/profile`                           | Any logged-in user (also with a temporary password) |
+| POST   | `/api/auth/change-password`                   | Any logged-in user (also with a temporary password) |
+| GET    | `/api/products`                               | Everyone                                            |
+| GET    | `/api/products/:id`                           | Everyone                                            |
+| POST   | `/api/products`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/products/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/products/:id`                           | ADMIN                                               |
+| PATCH  | `/api/products/:id/restore`                   | ADMIN                                               |
+| GET    | `/api/inventory`                              | Everyone                                            |
+| GET    | `/api/inventory/product/:productId`           | Everyone                                            |
+| GET    | `/api/inventory/movements`                    | Everyone                                            |
+| GET    | `/api/inventory/movements/product/:productId` | Everyone                                            |
+| POST   | `/api/inventory/stock-in`                     | ADMIN, MANAGER                                      |
+| POST   | `/api/inventory/stock-out`                    | ADMIN, MANAGER                                      |
+| GET    | `/api/suppliers`                              | Everyone                                            |
+| GET    | `/api/suppliers/:id`                          | Everyone                                            |
+| POST   | `/api/suppliers`                              | ADMIN, MANAGER                                      |
+| GET    | `/api/category`                               | ADMIN, MANAGER                                      |
+| GET    | `/api/category/:id`                           | ADMIN, MANAGER                                      |
+| POST   | `/api/category`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/category/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/category/:id`                           | ADMIN                                               |
+| GET    | `/api/purchase`                               | Everyone                                            |
+| GET    | `/api/purchase/:id`                           | Everyone                                            |
+| POST   | `/api/purchase`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/purchase/:id` (supplier only)           | ADMIN, MANAGER                                      |
+| POST   | `/api/purchase/:id/void`                      | ADMIN, MANAGER                                      |
+| DELETE | `/api/purchase/:id` (always 405: void instead) | Any logged-in user                                 |
+| GET    | `/api/sales`                                  | Everyone                                            |
+| GET    | `/api/sales/:id`                              | Everyone                                            |
+| POST   | `/api/sales`                                  | Everyone                                            |
+| POST   | `/api/sales/:id/void`                         | ADMIN, MANAGER                                      |
+| POST   | `/api/sales/:id/returns`                      | ADMIN, MANAGER                                      |
+| DELETE | `/api/sales/:id` (always 405: void instead)   | Any logged-in user                                  |
+| GET    | `/api/expenses`                               | ADMIN, MANAGER                                      |
+| GET    | `/api/expenses/:id`                           | ADMIN, MANAGER                                      |
+| POST   | `/api/expenses`                               | ADMIN, MANAGER                                      |
+| PUT    | `/api/expenses/:id`                           | ADMIN, MANAGER                                      |
+| DELETE | `/api/expenses/:id`                           | ADMIN                                               |
+| GET    | `/api/reports/sales-summary`                  | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/expense-summary`                | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/revenue`                        | ADMIN, MANAGER                                      |
+| GET    | `/api/reports/profit`                         | ADMIN, MANAGER                                      |
+| GET    | `/api/dashboard`                              | ADMIN, MANAGER                                      |
+| GET    | `/api/users`                                  | ADMIN                                               |
+| POST   | `/api/users`                                  | ADMIN                                               |
+| GET    | `/api/users/:id`                              | ADMIN                                               |
+| PATCH  | `/api/users/:id/role`                         | ADMIN                                               |
+| PATCH  | `/api/users/:id/deactivate`                   | ADMIN                                               |
+| PATCH  | `/api/users/:id/activate`                     | ADMIN                                               |
+| POST   | `/api/users/:id/reset-password`               | ADMIN                                               |
+| GET    | `/api/audit-logs`                             | ADMIN                                               |
+| POST, PUT, PATCH, DELETE | `/api/audit-logs` and `/api/audit-logs/:id` (always 405: read-only) | ADMIN       |
 
-A test (`test/authCoverage.test.js`) checks that every route except the three
+There is no public sign-up (`/api/auth/register` was removed) and
+`/api/admin/users` was merged into `/api/users`.
+
+A test (`test/authCoverage.test.js`) checks that every route except the
 public ones needs a login. If you add a route without `authMiddleware`, the
 tests fail.
 
@@ -226,6 +748,9 @@ so past sales and purchases still point to it.
 Categories work the same way: `DELETE /api/category/:id` retires one
 (`isActive = false`) and keeps the row. A retired category answers **404**
 to `GET`, `PUT` and `DELETE`. Category responses list only active products.
+Category names are unique, ignoring case, across active **and** retired
+categories, so a retired category's name cannot be reused (**409**, which
+says it belongs to a retired category).
 
 ### Responses and errors
 
@@ -243,20 +768,27 @@ A failed response always has the same shape:
     "code": "VALIDATION_ERROR",
     "message": "Validation failed",
     "details": [
-      { "location": "body", "field": "selling_price", "message": "Selling price cannot be negative" }
+      {
+        "location": "body",
+        "field": "selling_price",
+        "message": "Selling price cannot be negative"
+      }
     ]
   }
 }
 ```
 
-| Status | `code`             | When                                                       |
-| ------ | ------------------ | ---------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR` | Invalid body (checked with Zod), invalid JSON or invalid id |
-| 401    | `UNAUTHORIZED`     | Missing, invalid or expired token; wrong email or password |
-| 403    | `FORBIDDEN`        | Your role is not allowed                                   |
-| 404    | `NOT_FOUND`        | Record or route does not exist (also Prisma `P2025`)       |
-| 409    | `CONFLICT`         | Duplicate value (Prisma `P2002`, e.g. email or SKU), retired product, not enough stock |
-| 500    | `INTERNAL_ERROR`   | Unexpected error; the message is always generic            |
+| Status | `code`                     | When                                                                                                                         |
+| ------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`         | Invalid body (checked with Zod), invalid JSON or invalid id                                                                  |
+| 400    | `BAD_REQUEST`              | Referenced record does not exist (Prisma `P2003`); wrong current password on change-password                                 |
+| 401    | `UNAUTHORIZED`             | Missing, invalid or expired token; wrong email or password; deactivated user; revoked session; used or unknown refresh token |
+| 403    | `FORBIDDEN`                | Your role is not allowed                                                                                                     |
+| 403    | `PASSWORD_CHANGE_REQUIRED` | You still have a temporary password from an admin; change it first                                                           |
+| 404    | `NOT_FOUND`                | Record or route does not exist (also Prisma `P2025`)                                                                         |
+| 405    | `METHOD_NOT_ALLOWED`       | `DELETE` on a sale or purchase (void it instead); any write to the audit log (it is read-only)                               |
+| 409    | `CONFLICT`                 | Duplicate value (Prisma `P2002`, e.g. email, SKU or category name), retired product, not enough stock, already voided, nothing left to return, a database CHECK rule |
+| 500    | `INTERNAL_ERROR`           | Unexpected error; the message is always generic                                                                              |
 
 `details` is `null` when there is nothing more to say. When
 `NODE_ENV=production`, a 500 never includes the stack trace or the internal
@@ -279,7 +811,10 @@ controller, so services only ever receive valid data.
 - **Bodies** must match the schema for that endpoint. Numbers sent as text
   (`"12"`) are turned into numbers, and text is trimmed.
 - **Unknown fields are dropped.** For example `isActive` on a product,
-  `role` on register and `userId` on a sale are ignored, not saved.
+  `password` or `isActive` when an admin creates a user, and `userId` on a
+  sale are ignored, not saved. The exception is `PUT /api/purchase/:id`: a
+  field it cannot change (items, amounts, status, void details) gets
+  **400**, so a money correction is never silently ignored.
 - All problems are reported at once. Each entry in `details` says where it
   is (`params`, `query` or `body`), which field, and what is wrong.
 
@@ -293,7 +828,7 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(productRequests.update), // { params: idParams(), body: updateProductSchema }
-  productController.updateProduct
+  productController.updateProduct,
 );
 ```
 
@@ -308,13 +843,13 @@ no validation.
 
 Common web attacks are blocked by default (`src/middleware/security.js`):
 
-| Protection        | What it does                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| Security headers  | [helmet](https://helmetjs.github.io/): `nosniff`, no framing, HSTS, CSP, no `X-Powered-By`       |
-| CORS              | Only websites in `CORS_ORIGINS` can call the API from a browser                                  |
-| Body size         | JSON bodies over **100kb** get **413** `PAYLOAD_TOO_LARGE`                                       |
-| Login rate limit  | **5 attempts per minute per IP + email** on `POST /api/auth/login`, then **429**                 |
-| API rate limit    | **300 requests per 15 minutes per IP** for the whole API (health check excluded), then **429**   |
+| Protection       | What it does                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| Security headers | [helmet](https://helmetjs.github.io/): `nosniff`, no framing, HSTS, CSP, no `X-Powered-By`     |
+| CORS             | Only websites in `CORS_ORIGINS` can call the API from a browser                                |
+| Body size        | JSON bodies over **100kb** get **413** `PAYLOAD_TOO_LARGE`                                     |
+| Login rate limit | **5 attempts per minute per IP + email** on `POST /api/auth/login`, then **429**               |
+| API rate limit   | **300 requests per 15 minutes per IP** for the whole API (health check excluded), then **429** |
 
 A rate-limited response looks like every other error, and says when to retry:
 
@@ -327,14 +862,15 @@ RateLimit-Policy: "5-in-1min"; q=5; w=60
 
 Settings (in `.env`, checked at startup; a bad value stops the app):
 
-| Variable                     | Default  | Notes                                                                                   |
-| ---------------------------- | -------- | --------------------------------------------------------------------------------------- |
-| `CORS_ORIGINS`               | none     | Comma-separated full URLs, e.g. `https://app.example.com`. **Required in production.**  |
+| Variable                     | Default  | Notes                                                                                                                                                 |
+| ---------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CORS_ORIGINS`               | none     | Comma-separated full URLs, e.g. `https://app.example.com`. **Required in production.**                                                                |
 | `TRUST_PROXY`                | `false`  | Number of proxies in front of the app. `1` on most hosts (Render, Railway, Heroku, Fly.io). `true` is refused, because it lets clients fake their IP. |
-| `LOGIN_RATE_LIMIT_MAX`       | `5`      | Login attempts per window, per IP + email                                               |
-| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                |
-| `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                             |
-| `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                              |
+| `LOGIN_RATE_LIMIT_MAX`       | `5`      | Login attempts per window, per IP + email                                                                                                             |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000`  | 1 minute                                                                                                                                              |
+| `API_RATE_LIMIT_MAX`         | `300`    | Requests per window, per IP                                                                                                                           |
+| `API_RATE_LIMIT_WINDOW_MS`   | `900000` | 15 minutes                                                                                                                                            |
+| `REFRESH_TOKEN_TTL_DAYS`     | `7`      | Days a refresh token stays valid if unused (1-90)                                                                                                     |
 
 Notes:
 
@@ -349,9 +885,9 @@ Notes:
 
 ```
 prisma/
-  schema.prisma       database tables
-  migrations/         database changes, in order (generated, do not edit)
-  seed.js             adds the roles (npm run db:seed)
+  schema.prisma       database tables (PascalCase models, snake_case tables)
+  migrations/         database changes, in order (never edit one that has been applied)
+  seed.js             adds the roles and the first admin (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
@@ -361,7 +897,9 @@ src/
   controllers/        read the request, send the response
   services/           business rules and database work
   validators/         Zod schemas for request params, query and bodies (one file per resource)
-  utils/              helpers (JWT, AppError classes)
+  utils/              helpers (JWT, passwords, money, AppError classes)
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js: smoke tests against a running server
+docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
 
@@ -376,6 +914,171 @@ npm test
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 
+`test/stockConcurrency.test.js` fires **20 sales at once for 10 units** and
+checks that exactly 10 succeed and the stock ends at 0. Its fake database
+behaves like Postgres where it matters: requests interleave, the conditional
+update is atomic, negative stock is refused, and a failed transaction is
+rolled back.
+
+### Smoke test on a running server (e.g. staging)
+
+After deploying, check accounts and login sessions end to end on the real
+server, with an admin account:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:auth
+```
+
+As the admin it creates a throwaway user (`smoke-<time>@example.com`) and
+checks: no public sign-up, the temporary-password flow, login, the 15-minute
+token, refresh rotation, reuse detection, logout, role change, forced password
+reset, and deactivation. It prints PASS/FAIL for each check and exits with
+code 1 if any fail. It takes about a minute, because it waits out the login
+rate limit once. The throwaway user is left **deactivated** (the API has no
+delete). Run `npm run db:migrate` and `npm run db:seed` on the server first.
+
+To check exact money (after the `money_decimal_12_2` migration), with the
+same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:money
+```
+
+It creates a throwaway category and product priced `0.10` / `19.99`, checks
+the prices come back as `"0.10"` / `"19.99"`, that `1.005` is refused, that
+a purchase of 3 × 0.10 + 1 × 0.20 totals exactly `"0.50"` (needs one
+existing supplier, otherwise skipped), and that report and dashboard totals
+are 2-decimal strings. Afterwards it voids the purchase (which takes its
+stock back out) and retires the product and category. It records no sale,
+because sales cannot be deleted.
+
+**If the money migration stops** with `Money migration stopped, these
+values would not fit DECIMAL(12,2) exactly: …` (Prisma error `P3018`),
+nothing was changed. The message lists each row (for example
+`Expense 12 amount`). To recover:
+
+1. Fix those values by hand, e.g. set the expense to the 2-decimal amount on
+   its receipt.
+2. Tell Prisma the failed attempt changed nothing:
+   `npx prisma migrate resolve --rolled-back 20261207100000_money_decimal_12_2`
+3. Run `npm run db:migrate` again.
+
+To check the database rules (after the `consistent_schema` migration), with
+the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:schema
+```
+
+It creates a throwaway category and checks it got a `created_at`, that the
+same name in capitals is refused (409), and that every supplier, user and
+sale has its dates. It records a purchase (needs one existing supplier,
+otherwise skipped) and checks it comes back with `purchase_date`, and that
+taking out more stock than there is gets 409. It creates and edits an
+expense to check `updatedAt` moves. Afterwards it deletes the purchase and
+the expense, and retires the product and category.
+
+**If the schema migration stops** with `Schema migration stopped, these
+rows break the new rules: …` (Prisma error `P3018`), nothing was changed.
+The message lists each row, for example `product 39 name is empty` or
+`Inventory 7 quantity is -2`. To recover:
+
+1. Fix those rows by hand (give the product a name, correct the stock, …).
+2. `npx prisma migrate resolve --rolled-back 20261207120000_consistent_schema`
+3. Run `npm run db:migrate` again.
+
+Duplicate category names do not stop it: the extras are renamed
+`<name> (duplicate #<id>)` and listed in a notice. Rename them afterwards if
+you like.
+
+To check that stock is never oversold (after the
+`inventory_quantity_not_negative` migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:stock
+```
+
+It creates a throwaway category and product, stocks in 10 units, and fires
+20 stock-outs of 1 unit at the same time: exactly 10 must succeed, 10 must
+get 409, and the stock must end at 0. Add `SMOKE_ALLOW_SALES=1` to do the
+same with 20 parallel **sales**; it is off by default because sales cannot
+be deleted (the product is priced 0, so revenue does not change). Afterwards
+the product and category are retired. Exits with code 1 if a check fails.
+
+**If the stock migration stops** with `Stock migration stopped, these
+products have negative stock: …` (Prisma error `P3018`), nothing was
+changed. Correct those stock levels by hand, then run
+`npx prisma migrate resolve --rolled-back 20261208090000_inventory_quantity_not_negative`
+and `npm run db:migrate` again. On a database that already has the
+`consistent_schema` migration, this migration finds the existing
+`inventory_quantity_check` and adds nothing.
+
+To check that sales keep their cost (after the `sale_items_unit_cost`
+migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_SALES=1 npm run smoke:sale-cost
+```
+
+`SMOKE_ALLOW_SALES=1` is required because it records **one sale**, and sales
+cannot be deleted. It uses a throwaway product priced 0 (revenue does not
+change) with a cost of 1 (the cost of goods sold goes up by 3). It checks
+that a sale with the same product on two lines and fake client prices is
+saved as one line of 3 with the server's total, that the line keeps
+`unit_cost` 1 after the product's cost changes to 5, that the profit report
+has the new fields, and that a retired product cannot be sold. Afterwards
+the product and category are retired.
+
+To check voids and returns (after the `void_and_partial_returns`
+migration), with the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_WRITES=1 npm run smoke:void
+```
+
+`SMOKE_ALLOW_WRITES=1` is required because the script records one
+purchase, one sale and one return, which can never be deleted. They end up
+voided, and the throwaway product costs and sells for 0, so revenue and
+stock totals do not change. A throwaway supplier is left behind. It checks
+that the purchase cannot be voided while part of its stock is sold, that a
+partial return puts stock back and over-returning is 409, that **two voids
+of the same sale sent at the same moment** give exactly one 200 and one
+409 (stock goes back once), that DELETE is 405 and a money edit is 400,
+that every stock change left a matching movement, and that revenue is
+unchanged.
+
+To check the audit log (after the `audit_logs` migration), with the same
+variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+SMOKE_ALLOW_WRITES=1 npm run smoke:audit
+```
+
+`SMOKE_ALLOW_WRITES=1` is required because the audit rows it causes can
+never be deleted. It creates a throwaway product, changes its price, moves 3
+units in and back out, retires it, and records, edits and deletes one
+expense (no sale or purchase, so revenue and stock totals do not change).
+It checks that each action left exactly one row, as the admin, with the
+exact before and after values (the price change shows only the price), a
+timestamp and an IP; that the actor, action, entity, entity id, date and
+Kigali-day filters and paging work; that bad filters are 400; and that
+writing to or deleting from the log is 405. If every row's IP is the
+proxy's address, set `TRUST_PROXY` (see [Audit log](#audit-log-who-changed-what-and-when)).
+
 ## Code quality
 
 - **ESLint** finds likely bugs (unused variables, `==` instead of `===`).
@@ -384,15 +1087,26 @@ need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 - **Husky + lint-staged** run both on the files you commit. If ESLint finds
   an error the commit is stopped, so fix it and commit again.
 
-Run `npm run lint` before you open a pull request.
+Run `npm run lint` before you open a pull request. It fails on any warning,
+and on `console.log` in `src/` (use `console.info`, `console.warn` or
+`console.error` for real server logs).
+
+### Continuous integration (CI)
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and
+`npm test` on Node 20, 22 and 24 for every pull request and every push to
+`develop` and `main`. The results show on the pull request; merge only when
+all checks are green.
 
 ## Contributing
 
 1. Pick an issue from the [project board](https://github.com/users/M-viviane/projects/2).
 2. Branch from `develop`: `git switch develop && git pull && git switch -c fix/bt-0xx-short-name`
 3. Make the change, add or update tests, then run `npm test` and `npm run lint`.
-4. Push and open a pull request **into `develop`** (not `main`).
-5. Pull requests into `develop` do not close issues automatically, so close
+4. Push and open a pull request **into `develop`** (not `main`). Do not push
+   to `develop` directly: the pull request is where the review and CI happen.
+5. Merge after a teammate has approved it and CI is green.
+6. Pull requests into `develop` do not close issues automatically, so close
    the issue by hand after the merge.
 
 ## License

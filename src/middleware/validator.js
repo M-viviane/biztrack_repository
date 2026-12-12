@@ -14,13 +14,21 @@ const LOCATIONS = ["params", "query", "body"];
 
 const validate = (schemas) => {
   // Catch wiring mistakes when the app starts, not on the first request.
-  if (!schemas || typeof schemas !== "object" || typeof schemas.safeParse === "function") {
+  if (
+    !schemas ||
+    typeof schemas !== "object" ||
+    typeof schemas.safeParse === "function"
+  ) {
     throw new TypeError("validate() expects { body, params, query } schemas");
   }
 
-  const unknown = Object.keys(schemas).filter((key) => !LOCATIONS.includes(key));
+  const unknown = Object.keys(schemas).filter(
+    (key) => !LOCATIONS.includes(key),
+  );
   if (unknown.length > 0) {
-    throw new TypeError(`validate() got unknown location(s): ${unknown.join(", ")}`);
+    throw new TypeError(
+      `validate() got unknown location(s): ${unknown.join(", ")}`,
+    );
   }
 
   return (req, res, next) => {

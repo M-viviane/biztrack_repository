@@ -4,7 +4,12 @@
 // as a bug and answered with a generic 500.
 
 class AppError extends Error {
-  constructor(message, statusCode = 500, code = "INTERNAL_ERROR", details = null) {
+  constructor(
+    message,
+    statusCode = 500,
+    code = "INTERNAL_ERROR",
+    details = null,
+  ) {
     super(message);
 
     this.name = this.constructor.name;
@@ -30,7 +35,10 @@ class UnauthorizedError extends AppError {
 }
 
 class ForbiddenError extends AppError {
-  constructor(message = "You do not have permission to do this", details = null) {
+  constructor(
+    message = "You do not have permission to do this",
+    details = null,
+  ) {
     super(message, 403, "FORBIDDEN", details);
   }
 }

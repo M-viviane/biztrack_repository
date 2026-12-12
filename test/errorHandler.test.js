@@ -8,10 +8,9 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: each test decides what product.create does ------------
 let createImpl;
@@ -26,14 +25,20 @@ require.cache[prismaPath] = {
   filename: prismaPath,
   loaded: true,
   exports: {
+    user: withSessionUsers(), // the logged-in user, for the auth middleware
     product: {
       create: (args) => createImpl(args),
       findMany: async () => [{ id: 1, name: "Soap", isActive: true }],
       findUnique: async () => null,
     },
-    categories: {
+    category: {
       findUnique: async ({ where }) =>
         fakeCategories.find((c) => c.id === where.id) || null,
+    },
+    // Product changes are saved with their audit row in one transaction.
+    auditLog: { create: async ({ data }) => data },
+    $transaction(fn) {
+      return fn(this);
     },
   },
 };
@@ -85,7 +90,7 @@ beforeEach(() => {
   createImpl = async ({ data }) => ({ id: 1, ...data });
 });
 
-const token = (role) => jwt.sign({ id: 1, role }, TEST_SECRET);
+const token = (role) => tokenFor(role);
 
 const request = async (method, url, { role, body, rawBody } = {}) => {
   const headers = { "Content-Type": "application/json" };
@@ -171,7 +176,9 @@ test("Prisma P2025 (record not found) becomes 404 NOT_FOUND", async () => {
 
 test("Prisma P2003 (foreign key) becomes 400 BAD_REQUEST without internals", async () => {
   createImpl = async () => {
-    throw prismaError("P2003", { field_name: "product_category_id_fkey (index)" });
+    throw prismaError("P2003", {
+      field_name: "product_category_id_fkey (index)",
+    });
   };
 
   const res = await createProduct();
@@ -225,7 +232,11 @@ test("in production, no stack trace or internal message is sent", async () => {
 
   assert.equal(res.status, 500);
   assert.deepEqual(res.body, {
-    error: { code: "INTERNAL_ERROR", message: "Something went wrong", details: null },
+    error: {
+      code: "INTERNAL_ERROR",
+      message: "Something went wrong",
+      details: null,
+    },
   });
   assert.doesNotMatch(text, /db-host/);
   assert.doesNotMatch(text, /at .*\.js/);
@@ -311,7 +322,7 @@ test("productController has no try/catch (Express 5 forwards errors)", () => {
   const fs = require("node:fs");
   const source = fs.readFileSync(
     path.join(__dirname, "..", "src", "controllers", "productController.js"),
-    "utf8"
+    "utf8",
   );
 
   assert.doesNotMatch(source, /\btry\s*\{/);

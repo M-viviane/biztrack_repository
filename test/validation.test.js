@@ -10,24 +10,33 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 const { z } = require("zod");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma: any database call fails, so nothing real is touched ----
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
-const failingModel = new Proxy({}, {
-  get: () => async () => {
-    throw new Error("fake database");
+const failingModel = new Proxy(
+  {},
+  {
+    get: () => async () => {
+      throw new Error("fake database");
+    },
   },
-});
+);
 require.cache[prismaPath] = {
   id: prismaPath,
   filename: prismaPath,
   loaded: true,
-  exports: new Proxy({}, { get: () => failingModel }),
+  // Except the auth middleware's user lookup, answered by the session helper.
+  exports: new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        name === "user" ? withSessionUsers(failingModel) : failingModel,
+    },
+  ),
 };
 
 const validate = require("../src/middleware/validator");
@@ -53,7 +62,10 @@ for (const { mountPath, router } of mounts) {
   for (const layer of router.stack) {
     if (!layer.route) continue;
     for (const method of Object.keys(layer.route.methods)) {
-      routes.push({ method: method.toUpperCase(), path: mountPath + layer.route.path });
+      routes.push({
+        method: method.toUpperCase(),
+        path: mountPath + layer.route.path,
+      });
     }
   }
 }
@@ -66,11 +78,16 @@ testApp.post(
   validate({
     params: idParams(),
     query: z.object({ page: z.coerce.number().int().min(1).default(1) }),
-    body: z.object({ name: z.string().min(1), tags: z.array(z.object({ label: z.string() })).optional() }),
+    body: z.object({
+      name: z.string().min(1),
+      tags: z.array(z.object({ label: z.string() })).optional(),
+    }),
   }),
   (req, res) => {
-    res.json({ data: { params: req.params, query: req.query, body: req.body } });
-  }
+    res.json({
+      data: { params: req.params, query: req.query, body: req.body },
+    });
+  },
 );
 testApp.use(errorHandler);
 
@@ -109,7 +126,9 @@ const send = async (url, method, body) => {
 
 // ---- validate() supports { body, params, query } ---------------------------
 test("validate() parses params, query and body and passes the clean values on", async () => {
-  const res = await send(`${testUrl}/items/42?page=3`, "POST", { name: "Soap" });
+  const res = await send(`${testUrl}/items/42?page=3`, "POST", {
+    name: "Soap",
+  });
 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.data, {
@@ -130,7 +149,9 @@ test("validate() reports problems in every location at once, with where they are
 
   assert.equal(res.status, 400);
   assert.equal(res.body.error.code, "VALIDATION_ERROR");
-  const where = res.body.error.details.map((d) => `${d.location}.${d.field}`).sort();
+  const where = res.body.error.details
+    .map((d) => `${d.location}.${d.field}`)
+    .sort();
   assert.deepEqual(where, ["body.name", "params.id", "query.page"]);
 });
 
@@ -140,12 +161,15 @@ test("validate() rejects a body that is not an object", async () => {
   assert.equal(res.status, 400);
   assert.deepEqual(
     res.body.error.details.map((d) => d.field),
-    ["body"]
+    ["body"],
   );
 });
 
 test("validate() refuses to be wired up wrongly", () => {
-  assert.throws(() => validate(z.object({})), /expects \{ body, params, query \}/);
+  assert.throws(
+    () => validate(z.object({})),
+    /expects \{ body, params, query \}/,
+  );
   assert.throws(() => validate({ bdy: z.object({}) }), /unknown location/);
   assert.throws(() => validate(), /expects/);
 });
@@ -159,23 +183,29 @@ test("unknown fields are stripped from body, nested objects and query", async ()
   });
 
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data.body, { name: "Soap", tags: [{ label: "new" }] });
+  assert.deepEqual(res.body.data.body, {
+    name: "Soap",
+    tags: [{ label: "new" }],
+  });
   assert.deepEqual(res.body.data.query, { page: 2 });
 });
 
 test("the real schemas strip fields clients must not set", () => {
-  const { registerSchema } = require("../src/validators/authvalidator");
+  const { createUserSchema } = require("../src/validators/uservalidator");
   const { createProductSchema } = require("../src/validators/productvalidator");
   const { createSaleSchema } = require("../src/validators/salevalidator");
 
-  const user = registerSchema.parse({
+  // An admin creating a user cannot set the password, role_id or isActive.
+  const user = createUserSchema.parse({
     name: "Ama",
     email: "AMA@Example.com",
-    password: "a-good-password",
-    role: "ADMIN",
+    role: "STAFF",
+    password: "chosen-by-the-admin",
     role_id: 1,
+    isActive: false,
+    mustChangePassword: false,
   });
-  assert.deepEqual(Object.keys(user).sort(), ["email", "name", "password"]);
+  assert.deepEqual(Object.keys(user).sort(), ["email", "name", "role"]);
   assert.equal(user.email, "ama@example.com");
 
   const product = createProductSchema.parse({
@@ -191,7 +221,10 @@ test("the real schemas strip fields clients must not set", () => {
   assert.equal(product.id, undefined);
   assert.equal(product.category_id, 3);
 
-  const sale = createSaleSchema.parse({ userId: 1, items: [{ productId: "1", quantity: "2" }] });
+  const sale = createSaleSchema.parse({
+    userId: 1,
+    items: [{ productId: "1", quantity: "2" }],
+  });
   assert.deepEqual(sale, { items: [{ productId: 1, quantity: 2 }] });
 });
 
@@ -202,8 +235,23 @@ test("idParams accepts only plain positive integers", () => {
   for (const good of ["1", "42", "2147483647"]) {
     assert.ok(schema.safeParse({ id: good }).success, good);
   }
-  for (const bad of ["0", "-1", "1.5", "abc", "05", "1e3", "0x10", " 7", "", "2147483648"]) {
-    assert.equal(schema.safeParse({ id: bad }).success, false, JSON.stringify(bad));
+  for (const bad of [
+    "0",
+    "-1",
+    "1.5",
+    "abc",
+    "05",
+    "1e3",
+    "0x10",
+    " 7",
+    "",
+    "2147483648",
+  ]) {
+    assert.equal(
+      schema.safeParse({ id: bad }).success,
+      false,
+      JSON.stringify(bad),
+    );
   }
 });
 
@@ -211,20 +259,26 @@ test("every route with a URL parameter rejects a bad value with 400", async () =
   const withParams = routes.filter((r) => r.path.includes("/:"));
   assert.ok(withParams.length >= 15, `found only ${withParams.length}`);
 
-  const token = jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET);
+  const token = tokenFor("ADMIN");
   const notChecked = [];
 
   for (const r of withParams) {
     for (const bad of ["abc", "0", "1.5", "99999999999"]) {
       const res = await fetch(appUrl + r.path.replace(/:\w+/g, bad), {
         method: r.method,
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
         body: r.method === "GET" ? undefined : "{}",
       });
       const body = await res.json();
       // Must be stopped by validation, never reach the (failing) database.
-      const paramError = res.status === 400 && body.error.details?.some((d) => d.location === "params");
-      if (!paramError) notChecked.push(`${r.method} ${r.path} with ${bad} -> ${res.status}`);
+      const paramError =
+        res.status === 400 &&
+        body.error.details?.some((d) => d.location === "params");
+      if (!paramError)
+        notChecked.push(`${r.method} ${r.path} with ${bad} -> ${res.status}`);
     }
   }
 
@@ -234,8 +288,20 @@ test("every route with a URL parameter rejects a bad value with 400", async () =
 // ---- Every route with a body is validated ----------------------------------
 test("every POST/PUT/PATCH route with a body rejects an invalid one with 400", async () => {
   // Routes that take no body at all.
-  const NO_BODY = new Set(["PATCH /api/products/:id/restore"]);
-  const token = jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET);
+  const NO_BODY = new Set([
+    "PATCH /api/products/:id/restore",
+    "PATCH /api/users/:id/deactivate",
+    "PATCH /api/users/:id/activate",
+    "POST /api/users/:id/reset-password",
+    // The audit log is read-only: these always answer 405 and read no body
+    // (test/auditLogs.test.js checks the 405s).
+    "POST /api/audit-logs/",
+    "PUT /api/audit-logs/",
+    "PATCH /api/audit-logs/",
+    "PUT /api/audit-logs/:id",
+    "PATCH /api/audit-logs/:id",
+  ]);
+  const token = tokenFor("ADMIN");
   const notChecked = [];
 
   for (const r of routes) {
@@ -244,11 +310,16 @@ test("every POST/PUT/PATCH route with a body rejects an invalid one with 400", a
 
     const res = await fetch(appUrl + r.path.replace(/:\w+/g, "1"), {
       method: r.method,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify(["not", "an", "object"]), // valid JSON, wrong shape
     });
     const body = await res.json();
-    const bodyError = res.status === 400 && body.error.details?.some((d) => d.location === "body");
+    const bodyError =
+      res.status === 400 &&
+      body.error.details?.some((d) => d.location === "body");
     if (!bodyError) notChecked.push(`${r.method} ${r.path} -> ${res.status}`);
   }
 
@@ -286,6 +357,10 @@ test("services do not throw ValidationError (input is checked at the edge)", () 
   const dir = path.join(__dirname, "..", "src", "services");
   for (const file of fs.readdirSync(dir)) {
     const source = fs.readFileSync(path.join(dir, file), "utf8");
-    assert.doesNotMatch(source, /ValidationError/, `${file} still validates input`);
+    assert.doesNotMatch(
+      source,
+      /ValidationError/,
+      `${file} still validates input`,
+    );
   }
 });

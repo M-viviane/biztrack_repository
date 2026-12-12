@@ -7,7 +7,14 @@ const {
   apiRateLimit,
 } = require("./middleware/security");
 
+const { moneyJsonReplacer } = require("./utils/money");
+
 const app = express();
+
+// Every money value (Prisma Decimal) in a JSON response is sent as a
+// string with exactly 2 decimals, e.g. "1500.00". See
+// docs/adr/0001-money-as-decimal.md.
+app.set("json replacer", moneyJsonReplacer);
 
 // ========================================
 // GLOBAL MIDDLEWARE (order matters)
@@ -42,9 +49,9 @@ const expenseRoutes = require("./routes/expenseRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const authRoutes = require("./routes/authRoutes");
-const adminRoutes = require("./routes/adminRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
 const userRoutes = require("./routes/userRoutes");
+const auditRoutes = require("./routes/auditRoutes");
 
 // ========================================
 // AUTHENTICATION & AUTHORIZATION
@@ -63,9 +70,9 @@ app.get(
   roleMiddleware("ADMIN"),
   (req, res) => {
     res.json({
-      message: "Welcome Admin! You have access."
+      message: "Welcome Admin! You have access.",
     });
-  }
+  },
 );
 
 // ========================================
@@ -78,9 +85,9 @@ app.get(
   roleMiddleware("MANAGER"),
   (req, res) => {
     res.json({
-      message: "Welcome Manager! You have access."
+      message: "Welcome Manager! You have access.",
     });
-  }
+  },
 );
 // ========================================
 // TASK 42 — STAFF TEST ROUTE
@@ -92,9 +99,9 @@ app.get(
   roleMiddleware("STAFF"),
   (req, res) => {
     res.json({
-      message: "Welcome Staff! You have access."
+      message: "Welcome Staff! You have access.",
     });
-  }
+  },
 );
 
 // =============================================
@@ -168,10 +175,10 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/auth", authRoutes);
 
 // ========================================
-// ADMIN ROUTES
+// AUDIT LOG ROUTES (ADMIN, read-only)
 // ========================================
 
-app.use("/api/admin", adminRoutes);
+app.use("/api/audit-logs", auditRoutes);
 
 // ========================================
 // ERROR HANDLING (must stay last)

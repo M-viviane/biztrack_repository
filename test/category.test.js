@@ -5,10 +5,9 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const jwt = require("jsonwebtoken");
+const { tokenFor, withSessionUsers } = require("./helpers/session");
 
-const TEST_SECRET = "test-only-secret";
-process.env.JWT_SECRET = TEST_SECRET;
+process.env.JWT_SECRET = "test-only-secret";
 
 // ---- Fake Prisma ----------------------------------------------------------
 let categories;
@@ -16,8 +15,20 @@ let products;
 let writes;
 let lastInclude;
 
+// Like Prisma's where: plain values, { equals, mode: "insensitive" }, NOT.
+const matchValue = (actual, expected) => {
+  if (expected && typeof expected === "object" && "equals" in expected) {
+    return expected.mode === "insensitive"
+      ? String(actual).toLowerCase() === String(expected.equals).toLowerCase()
+      : actual === expected.equals;
+  }
+  return actual === expected;
+};
+
 const matches = (row, where = {}) =>
-  Object.entries(where).every(([key, value]) => row[key] === value);
+  Object.entries(where).every(([key, value]) =>
+    key === "NOT" ? !matches(row, value) : matchValue(row[key], value),
+  );
 
 // Like Prisma's include: { product: { where: {...} } }
 const withProducts = (category, include) => {
@@ -25,12 +36,15 @@ const withProducts = (category, include) => {
   const filter = include?.product?.where;
   return {
     ...category,
-    product: products.filter((p) => p.category_id === category.id && matches(p, filter)),
+    product: products.filter(
+      (p) => p.category_id === category.id && matches(p, filter),
+    ),
   };
 };
 
 const fakePrisma = {
-  categories: {
+  user: withSessionUsers(), // the logged-in user, for the auth middleware
+  category: {
     create: async ({ data }) => {
       const row = { id: categories.length + 1, ...data };
       categories.push(row);
@@ -38,7 +52,9 @@ const fakePrisma = {
       return row;
     },
     findMany: async ({ where, include }) =>
-      categories.filter((c) => matches(c, where)).map((c) => withProducts(c, include)),
+      categories
+        .filter((c) => matches(c, where))
+        .map((c) => withProducts(c, include)),
     findFirst: async ({ where, include }) => {
       const row = categories.find((c) => matches(c, where));
       return row ? withProducts(row, include) : null;
@@ -94,7 +110,7 @@ beforeEach(() => {
 
 const request = async (method, url, { role = "ADMIN", body } = {}) => {
   const headers = { "Content-Type": "application/json" };
-  if (role) headers.Authorization = `Bearer ${jwt.sign({ id: 1, role }, TEST_SECRET)}`;
+  if (role) headers.Authorization = `Bearer ${tokenFor(role)}`;
   const res = await fetch(baseUrl + url, {
     method,
     headers,
@@ -116,6 +132,72 @@ test("POST creates an active category and strips unknown fields", async () => {
   assert.equal(res.body.data.id, 3); // id from the body ignored
 });
 
+// ---- Unique names -------------------------------------------------------------
+test("POST with a name already used (any case) is a 409 and writes nothing", async () => {
+  const res = await request("POST", "/api/category", {
+    body: { name: " SOAPS " },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error.code, "CONFLICT");
+  assert.equal(
+    res.body.error.message,
+    'A category named "Soaps" already exists',
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("POST with the name of a retired category is a 409 that says so", async () => {
+  const res = await request("POST", "/api/category", {
+    body: { name: "old stuff" },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(
+    res.body.error.message,
+    'A retired category is named "Old stuff". Choose another name.',
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("PUT may keep its own name (even in another case)", async () => {
+  const res = await request("PUT", "/api/category/1", {
+    body: { name: "SOAPS" },
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(categories[0].name, "SOAPS");
+});
+
+test("PUT to another category's name is a 409 and changes nothing", async () => {
+  const res = await request("PUT", "/api/category/1", {
+    body: { name: "Old Stuff" },
+  });
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error.code, "CONFLICT");
+  assert.equal(categories[0].name, "Soaps");
+  assert.equal(writes.length, 0);
+});
+
+test("a duplicate that races past the check is still a 409 (unique index, P2002)", async () => {
+  const create = fakePrisma.category.create;
+  fakePrisma.category.create = async () => {
+    const error = new Error("Unique constraint failed");
+    error.code = "P2002";
+    throw error;
+  };
+  try {
+    const res = await request("POST", "/api/category", {
+      body: { name: "Drinks" },
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, "CONFLICT");
+  } finally {
+    fakePrisma.category.create = create;
+  }
+});
+
 test("POST without a name is a 400 VALIDATION_ERROR and writes nothing", async () => {
   const res = await request("POST", "/api/category", { body: { name: "   " } });
 
@@ -130,8 +212,14 @@ test("GET / lists active categories with only their active products", async () =
   const res = await request("GET", "/api/category");
 
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data.map((c) => c.id), [1]);
-  assert.deepEqual(res.body.data[0].product.map((p) => p.id), [10]);
+  assert.deepEqual(
+    res.body.data.map((c) => c.id),
+    [1],
+  );
+  assert.deepEqual(
+    res.body.data[0].product.map((p) => p.id),
+    [10],
+  );
   assert.deepEqual(lastInclude.product.where, { isActive: true });
 });
 
@@ -140,7 +228,10 @@ test("GET /:id returns an active category with only its active products", async 
 
   assert.equal(res.status, 200);
   assert.equal(res.body.data.name, "Soaps");
-  assert.deepEqual(res.body.data.product.map((p) => p.id), [10]);
+  assert.deepEqual(
+    res.body.data.product.map((p) => p.id),
+    [10],
+  );
 });
 
 test("GET /:id is 404 for a retired or unknown category", async () => {
@@ -170,12 +261,18 @@ test("PUT changes only the fields sent, with ONE conditional write", async () =>
   assert.equal(res.body.data.description, "Bath"); // not sent, kept
   assert.equal(res.body.data.isActive, true); // isActive stripped
   assert.deepEqual(writes, [
-    { method: "update", where: { id: 1, isActive: true }, data: { name: "Soaps & gels" } },
+    {
+      method: "update",
+      where: { id: 1, isActive: true },
+      data: { name: "Soaps & gels" },
+    },
   ]);
 });
 
 test("PUT on a retired category is 404 and changes nothing", async () => {
-  const res = await request("PUT", "/api/category/2", { body: { name: "Back?" } });
+  const res = await request("PUT", "/api/category/2", {
+    body: { name: "Back?" },
+  });
 
   assert.equal(res.status, 404);
   assert.equal(writes.length, 0);
@@ -196,7 +293,11 @@ test("DELETE retires the category with one write and keeps the row", async () =>
   assert.equal(res.status, 200);
   assert.equal(res.body.data.isActive, false);
   assert.deepEqual(writes, [
-    { method: "update", where: { id: 1, isActive: true }, data: { isActive: false } },
+    {
+      method: "update",
+      where: { id: 1, isActive: true },
+      data: { isActive: false },
+    },
   ]);
   assert.equal(categories.length, 2); // row kept, so products still point to it
 });

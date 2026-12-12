@@ -15,14 +15,14 @@ router.post(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(purchaseRequests.create),
-  purchaseController.createPurchase
+  purchaseController.createPurchase,
 );
 
 router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  purchaseController.getPurchases
+  purchaseController.getPurchases,
 );
 
 router.get(
@@ -30,7 +30,7 @@ router.get(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
   validate(purchaseRequests.byId),
-  purchaseController.getPurchaseById
+  purchaseController.getPurchaseById,
 );
 
 router.put(
@@ -38,15 +38,26 @@ router.put(
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
   validate(purchaseRequests.update),
-  purchaseController.updatePurchase
+  purchaseController.updatePurchase,
 );
 
+// Corrects a mistake with a visible reversal: the purchase stays, marked
+// VOIDED, and its stock is taken back out.
+router.post(
+  "/:id/void",
+  authMiddleware,
+  roleMiddleware("ADMIN", "MANAGER"),
+  validate(purchaseRequests.void),
+  purchaseController.voidPurchase,
+);
+
+// Purchases are never deleted. This answers 405 with a pointer to /void
+// instead of a bare "route not found".
 router.delete(
   "/:id",
   authMiddleware,
-  roleMiddleware("ADMIN"),
   validate(purchaseRequests.byId),
-  purchaseController.deletePurchase
+  purchaseController.deletePurchaseNotAllowed,
 );
 
 module.exports = router;
