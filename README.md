@@ -30,8 +30,12 @@ role: **ADMIN**, **MANAGER** or **STAFF**.
 ```bash
 git clone https://github.com/M-viviane/biztrack_repository.git
 cd biztrack_repository
-npm install
+npm ci
 ```
+
+`npm ci` installs exactly what `package-lock.json` lists and needs no `.env`
+or database. It does **not** generate the Prisma Client (the code that talks
+to the database); `npm run db:migrate` does that in step 4.
 
 `npm install` also switches on the git commit hook (see [Code quality](#code-quality)).
 
@@ -67,15 +71,59 @@ Invalid configuration, the app will not start:
 
 > Never commit `.env`. It is in `.gitignore`; only `.env.example` is shared.
 
+To have the seed create the first admin and (optionally) demo data in step 4,
+also set these in `.env` now:
+
+| Variable              | Required | What it is                                                         |
+| --------------------- | -------- | ------------------------------------------------------------------ |
+| `SEED_ADMIN_EMAIL`    | For the first admin | The owner's email                                       |
+| `SEED_ADMIN_PASSWORD` | For the first admin | Their password, **at least 12 characters**              |
+| `SEED_ADMIN_NAME`     | No (default `Owner`) | The owner's name                                       |
+| `SEED_DEMO_DATA`      | No (default off) | `true` adds demo categories, suppliers, products and stock |
+
+See [step 6](#6-create-the-first-admin) and [Demo data](#demo-data-optional).
+
 ### 4. Set up the database
 
+One command builds a database from nothing (it is also what CI runs):
+
 ```bash
-npm run db:migrate   # create the tables
-npm run db:seed      # add the ADMIN, MANAGER and STAFF roles and the first admin
+npm run db:migrate && npm run db:seed
 ```
 
-The seed is safe to run more than once: it only creates what is missing and
-never changes an existing user.
+- `npm run db:migrate` applies every migration in `prisma/migrations/` that
+  the database does not have yet (`prisma migrate deploy`; it also creates
+  the database if it does not exist), then generates the Prisma Client
+  (`prisma generate`). On an up-to-date database it changes nothing.
+- `npm run db:seed` adds the ADMIN, MANAGER and STAFF roles, the first
+  admin (from the `SEED_ADMIN_*` variables) and, only with
+  `SEED_DEMO_DATA=true`, the demo data.
+
+The seed is safe to run more than once, even twice at the same moment: it
+only creates what is missing and never changes or deletes an existing
+record. If a value is wrong it stops before writing anything, and if it
+fails part-way nothing from that run is kept. Seeded records get no audit-log
+rows: they are setup, not something a person did in the app.
+
+To check what the seed left (read-only), run `npm run db:check-seed`.
+
+Prisma Migrate is the **only** migration system. The reasons, and the rules
+the seed follows, are in [ADR 0004](docs/adr/0004-database-setup-and-seeding.md).
+
+#### Demo data (optional)
+
+For a development or demo database, set `SEED_DEMO_DATA=true` before
+seeding. It adds:
+
+- 3 categories (`Demo Beverages`, `Demo Snacks`, `Demo Household`)
+- 2 suppliers (`Demo Supplier: ...`)
+- 6 products whose SKU starts with `DEMO-`, with their opening stock (one
+  `IN` movement each, reference `SEED:OPENING-STOCK`)
+
+No demo users are created. Demo data is **never** created when
+`NODE_ENV=production`, even with `SEED_DEMO_DATA=true`. Running the seed
+again does not add stock again or reset it: a demo product that already
+exists is left exactly as it is.
 
 ### 5. Run
 
@@ -120,9 +168,11 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run lint`           | Check code with ESLint and formatting with Prettier                |
 | `npm run lint:fix`       | Fix what ESLint and Prettier can fix                               |
 | `npm run format`         | Format all files with Prettier                                     |
-| `npm run db:migrate`     | Apply database migrations (`prisma migrate deploy`)                |
+| `npm run db:migrate`     | Apply database migrations, then generate Prisma Client            |
+| `npm run db:generate`    | Generate Prisma Client only (`prisma generate`)                    |
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma`       |
-| `npm run db:seed`        | Add the roles and the first admin (see step 6)                     |
+| `npm run db:seed`        | Add the roles, the first admin and optional demo data (see step 4) |
+| `npm run db:check-seed`  | Check what the seed left in the database (read-only)               |
 | `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 | `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
 | `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
@@ -887,7 +937,7 @@ Notes:
 prisma/
   schema.prisma       database tables (PascalCase models, snake_case tables)
   migrations/         database changes, in order (never edit one that has been applied)
-  seed.js             adds the roles and the first admin (npm run db:seed)
+  seed.js             adds the roles, the first admin and optional demo data (npm run db:seed)
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
@@ -899,6 +949,7 @@ src/
   validators/         Zod schemas for request params, query and bodies (one file per resource)
   utils/              helpers (JWT, passwords, money, AppError classes)
 scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js: smoke tests against a running server
+                      check-seed.js: read-only check of what the seed left (npm run db:check-seed)
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -919,6 +970,23 @@ checks that exactly 10 succeed and the stock ends at 0. Its fake database
 behaves like Postgres where it matters: requests interleave, the conditional
 update is atomic, negative stock is refused, and a failed transaction is
 rolled back.
+
+### Seed tests on real PostgreSQL
+
+`test/seed.db.test.js` runs the seed on a real database: twice in a row,
+four times at the same moment (the advisory lock), with a database error
+part-way through (the rollback), and with demo data off or in production.
+It is skipped unless `SEED_TEST_DATABASE_URL` is set, and it refuses any
+database whose name does not end with `_test`. Use a scratch database, never
+your development one:
+
+```bash
+DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/biztrack_seed_test npm run db:migrate
+SEED_TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/biztrack_seed_test npm test
+```
+
+It only adds rows (demo rows with a random tag); drop the scratch database
+when you are done.
 
 ### Smoke test on a running server (e.g. staging)
 
@@ -1093,10 +1161,18 @@ and on `console.log` in `src/` (use `console.info`, `console.warn` or
 
 ### Continuous integration (CI)
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm run lint` and
-`npm test` on Node 20, 22 and 24 for every pull request and every push to
-`develop` and `main`. The results show on the pull request; merge only when
-all checks are green.
+GitHub Actions (`.github/workflows/ci.yml`) runs two jobs on Node 20, 22 and
+24 for every pull request and every push to `develop` and `main`:
+
+- **Lint and test:** `npm ci`, `npm run lint`, `npm test` (fake database).
+- **Fresh database setup:** starts a throwaway PostgreSQL, then does what a
+  new developer does: `npm ci`, `npm run lint`, `npm run db:migrate` (creates
+  the database and applies every migration), `npm run db:seed`, checks the
+  result with `npm run db:check-seed`, seeds **again** and fails if anything
+  changed, then runs `npm test` including the real-PostgreSQL seed tests. It
+  uses CI-only credentials and a one-time admin password hidden in the logs.
+
+The results show on the pull request; merge only when all checks are green.
 
 ## Contributing
 
