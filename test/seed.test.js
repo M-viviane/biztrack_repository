@@ -8,6 +8,7 @@ const bcrypt = require("bcrypt");
 
 const {
   seed,
+  DEFAULT_BUSINESS_NAME,
   seedFirstAdmin,
   seedDemoData,
   readDemoSettings,
@@ -21,6 +22,7 @@ const {
 // if the work throws, like a real rollback. `events` records the order of
 // the writes, and `failOn` makes one write fail on purpose.
 const fakeDb = ({
+  businesses = [],
   roles = [],
   users = [],
   categories = [],
@@ -31,6 +33,7 @@ const fakeDb = ({
   failOn = null,
 } = {}) => {
   const state = {
+    businesses: [...businesses],
     roles: [...roles],
     users: [...users],
     categories: [...categories],
@@ -43,14 +46,16 @@ const fakeDb = ({
   const transactions = [];
   let inTransaction = false;
 
-  const matches = (row, where) =>
+  const matches = (row, where = {}) =>
     Object.entries(where).every(([k, v]) => row[k] === v);
 
   const table = (name, key) => ({
     findUnique: async ({ where }) =>
       state[key].find((r) => matches(r, where)) ?? null,
-    findFirst: async ({ where }) =>
+    findFirst: async ({ where } = {}) =>
       state[key].find((r) => matches(r, where)) ?? null,
+    count: async ({ where } = {}) =>
+      state[key].filter((r) => matches(r, where)).length,
     create: async ({ data }) => {
       assert.ok(inTransaction, `${name}.create ran outside the transaction`);
       events.push(`${name}.create`);
@@ -64,6 +69,7 @@ const fakeDb = ({
   });
 
   const prisma = {
+    business: table("business", "businesses"),
     role: table("role", "roles"),
     user: table("user", "users"),
     category: table("category", "categories"),
@@ -108,11 +114,14 @@ const quiet = () => {};
 
 // ---- roles and the first admin ---------------------------------------------
 
-test("an empty database gets the three roles and the first ADMIN", async () => {
+test("an empty database gets the three roles, a business and its first ADMIN", async () => {
   const { prisma, state } = fakeDb();
   const logs = [];
 
-  await seed(prisma, ENV, (line) => logs.push(line));
+  const result = await seed(prisma, ENV, (line) => logs.push(line));
+
+  assert.deepEqual(state.businesses, [{ id: 1, name: DEFAULT_BUSINESS_NAME }]);
+  assert.equal(result.businessId, 1);
 
   assert.deepEqual(
     state.roles.map((r) => r.name),
@@ -124,6 +133,7 @@ test("an empty database gets the three roles and the first ADMIN", async () => {
   assert.equal(admin.name, "Diane");
   assert.equal(admin.role_id, state.roles.find((r) => r.name === "ADMIN").id);
   assert.equal(admin.mustChangePassword, false);
+  assert.equal(admin.businessId, 1);
   assert.equal(bcrypt.getRounds(admin.password), 12);
   assert.ok(await bcrypt.compare(ENV.SEED_ADMIN_PASSWORD, admin.password));
 
@@ -151,30 +161,69 @@ test("no admin is created when the env variables are not set", async () => {
   assert.equal(state.roles.length, 3);
   assert.equal(state.users.length, 0);
   assert.equal(result.admin, "skipped-no-env");
+  // Nothing to put in a business, so none is created.
+  assert.equal(state.businesses.length, 0);
+  assert.equal(result.businessId, null);
 });
 
 test("no second admin if one already exists; an existing email is never touched", async () => {
   const existingAdmin = fakeDb({
     roles: [{ id: 1, name: "ADMIN" }],
-    users: [{ id: 1, email: "boss@shop.com", role_id: 1 }],
+    users: [{ id: 1, email: "boss@shop.com", role_id: 1, businessId: 1 }],
   });
   assert.equal(
-    await seedFirstAdmin(existingAdmin.prisma, ENV, quiet),
+    await seedFirstAdmin(existingAdmin.prisma, ENV, quiet, 1),
     "skipped-admin-exists",
   );
   assert.equal(existingAdmin.state.users.length, 1);
 
   const emailTaken = fakeDb({
     roles: [{ id: 1, name: "ADMIN" }],
-    users: [{ id: 1, email: "owner@shop.com", role_id: 3, password: "old" }],
+    users: [
+      { id: 1, email: "owner@shop.com", role_id: 3, password: "old", businessId: 1 },
+    ],
   });
   assert.equal(
-    await seedFirstAdmin(emailTaken.prisma, ENV, quiet),
+    await seedFirstAdmin(emailTaken.prisma, ENV, quiet, 1),
     "skipped-email-taken",
   );
   assert.deepEqual(emailTaken.state.users, [
-    { id: 1, email: "owner@shop.com", role_id: 3, password: "old" },
+    { id: 1, email: "owner@shop.com", role_id: 3, password: "old", businessId: 1 },
   ]);
+});
+
+test("the admin check is per business, the email check is across all businesses", async () => {
+  // Business 2 has an admin; business 1 does not, so it gets one.
+  const otherHasAdmin = fakeDb({
+    roles: [{ id: 1, name: "ADMIN" }],
+    users: [{ id: 1, email: "boss@other.com", role_id: 1, businessId: 2 }],
+  });
+  assert.equal(
+    await inTx(otherHasAdmin, (tx) => seedFirstAdmin(tx, ENV, quiet, 1)),
+    "created",
+  );
+  assert.equal(otherHasAdmin.state.users[1].businessId, 1);
+
+  // The email belongs to a user of business 2: never reused, never changed.
+  const emailInOther = fakeDb({
+    roles: [{ id: 1, name: "ADMIN" }],
+    users: [{ id: 1, email: "owner@shop.com", role_id: 3, businessId: 2 }],
+  });
+  assert.equal(
+    await seedFirstAdmin(emailInOther.prisma, ENV, quiet, 1),
+    "skipped-email-taken",
+  );
+  assert.equal(emailInOther.state.users.length, 1);
+});
+
+test("the first admin and demo data refuse to run without a business", async () => {
+  const db = fakeDb({ roles: [{ id: 1, name: "ADMIN" }] });
+  await assert.rejects(seedFirstAdmin(db.prisma, ENV, quiet), /needs the id of the business/);
+  await assert.rejects(
+    seedDemoData(db.prisma, { enabled: true, production: false }, quiet),
+    /needs the id of the business/,
+  );
+  assert.equal(db.state.users.length, 0);
 });
 
 test("bad first-admin settings stop the seed with a clear message", async () => {
@@ -186,7 +235,7 @@ test("bad first-admin settings stop the seed with a clear message", async () => 
 
   for (const [env, message] of cases) {
     const { prisma, state } = fakeDb({ roles: [{ id: 1, name: "ADMIN" }] });
-    await assert.rejects(seedFirstAdmin(prisma, env, quiet), message);
+    await assert.rejects(seedFirstAdmin(prisma, env, quiet, 1), message);
     assert.equal(state.users.length, 0);
   }
 });
@@ -196,6 +245,9 @@ test("bad settings stop the whole seed before it writes anything", async () => {
     { ...ENV, SEED_ADMIN_PASSWORD: "short" },
     { SEED_DEMO_DATA: "yes" },
     { SEED_DEMO_DATA: "TRUE" },
+    { ...ENV, SEED_BUSINESS_ID: "abc" },
+    { ...ENV, SEED_BUSINESS_ID: "-1" },
+    { ...ENV, SEED_BUSINESS_NAME: "   " },
   ]) {
     const db = fakeDb();
     await assert.rejects(seed(db.prisma, env, quiet), /Invalid/);
@@ -289,6 +341,13 @@ test("with SEED_DEMO_DATA=true the demo categories, suppliers, products and open
 
   // Demo users are never created: only the first admin exists.
   assert.equal(state.users.length, 1);
+
+  // Every row belongs to the seeded business.
+  for (const key of ["users", "categories", "suppliers", "products", "inventory", "inventoryMovements"]) {
+    for (const row of state[key]) {
+      assert.equal(row.businessId, result.businessId, `${key} row ${row.id}`);
+    }
+  }
 });
 
 test("no demo data when SEED_DEMO_DATA is not set or is false", async () => {
@@ -340,19 +399,19 @@ test("running the seed with demo data twice creates nothing the second time", as
 test("existing records are reused and never changed, and their stock is never touched", async () => {
   const sold = DEMO_DATA.products[0];
   const db = fakeDb({
-    categories: [{ id: 1, name: "Demo Beverages", description: "edited" }],
-    suppliers: [{ id: 1, name: DEMO_DATA.suppliers[0].name, phone: "edited" }],
+    categories: [{ id: 1, name: "Demo Beverages", description: "edited", businessId: 1 }],
+    suppliers: [{ id: 1, name: DEMO_DATA.suppliers[0].name, phone: "edited", businessId: 1 }],
     // The shop changed the price and sold most of the stock.
-    products: [{ id: 1, sku: sold.sku, name: "edited", selling_price: "999.00" }],
-    inventory: [{ id: 1, productId: 1, quantity: 3 }],
+    products: [{ id: 1, sku: sold.sku, name: "edited", selling_price: "999.00", businessId: 1 }],
+    inventory: [{ id: 1, productId: 1, quantity: 3, businessId: 1 }],
     inventoryMovements: [
-      { id: 1, productId: 1, quantity: sold.openingStock, type: "IN", reference: OPENING_STOCK_REFERENCE },
-      { id: 2, productId: 1, quantity: sold.openingStock - 3, type: "OUT" },
+      { id: 1, productId: 1, quantity: sold.openingStock, type: "IN", reference: OPENING_STOCK_REFERENCE, businessId: 1 },
+      { id: 2, productId: 1, quantity: sold.openingStock - 3, type: "OUT", businessId: 1 },
     ],
   });
 
   const result = await inTx(db, (tx) =>
-    seedDemoData(tx, { enabled: true, production: false }, quiet),
+    seedDemoData(tx, { enabled: true, production: false }, quiet, DEMO_DATA, 1),
   );
 
   assert.deepEqual(result, {
@@ -361,12 +420,12 @@ test("existing records are reused and never changed, and their stock is never to
     products: DEMO_DATA.products.length - 1,
   });
   // Nothing that existed was changed.
-  assert.deepEqual(db.state.categories[0], { id: 1, name: "Demo Beverages", description: "edited" });
-  assert.deepEqual(db.state.suppliers[0], { id: 1, name: DEMO_DATA.suppliers[0].name, phone: "edited" });
-  assert.deepEqual(db.state.products[0], { id: 1, sku: sold.sku, name: "edited", selling_price: "999.00" });
+  assert.deepEqual(db.state.categories[0], { id: 1, name: "Demo Beverages", description: "edited", businessId: 1 });
+  assert.deepEqual(db.state.suppliers[0], { id: 1, name: DEMO_DATA.suppliers[0].name, phone: "edited", businessId: 1 });
+  assert.deepEqual(db.state.products[0], { id: 1, sku: sold.sku, name: "edited", selling_price: "999.00", businessId: 1 });
   // Its stock was not reset and it got no second opening stock.
   assert.deepEqual(db.state.inventory.filter((i) => i.productId === 1), [
-    { id: 1, productId: 1, quantity: 3 },
+    { id: 1, productId: 1, quantity: 3, businessId: 1 },
   ]);
   assert.equal(db.state.inventoryMovements.filter((m) => m.productId === 1).length, 2);
   // One supplier name, one row.
@@ -391,6 +450,74 @@ test("a failure part-way through rolls the whole seed back", async () => {
   for (const [table, rows] of Object.entries(db.state)) {
     assert.deepEqual(rows, [], `${table} is empty`);
   }
+});
+
+// ---- which business ------------------------------------------------------------
+
+test("the only existing business is used; no second one is created", async () => {
+  const { prisma, state } = fakeDb({ businesses: [{ id: 7, name: "Shop" }] });
+  const result = await seed(prisma, { ...DEMO_ENV, SEED_BUSINESS_NAME: "Ignored" }, quiet);
+
+  assert.deepEqual(state.businesses, [{ id: 7, name: "Shop" }]);
+  assert.equal(result.businessId, 7);
+  assert.equal(state.users[0].businessId, 7);
+  assert.ok(state.products.every((p) => p.businessId === 7));
+});
+
+test("SEED_BUSINESS_NAME names the new business", async () => {
+  const { prisma, state } = fakeDb();
+  await seed(prisma, { ...ENV, SEED_BUSINESS_NAME: "  Kigali Corner Shop " }, quiet);
+  assert.deepEqual(state.businesses, [{ id: 1, name: "Kigali Corner Shop" }]);
+});
+
+test("with several businesses the seed needs SEED_BUSINESS_ID and writes nothing without it", async () => {
+  const businesses = [
+    { id: 1, name: "A" },
+    { id: 2, name: "B" },
+  ];
+  const db = fakeDb({ businesses });
+  await assert.rejects(seed(db.prisma, DEMO_ENV, quiet), /set SEED_BUSINESS_ID/);
+  assert.equal(db.state.users.length, 0);
+  assert.equal(db.state.products.length, 0);
+
+  const chosen = fakeDb({ businesses });
+  const result = await seed(chosen.prisma, { ...DEMO_ENV, SEED_BUSINESS_ID: "2" }, quiet);
+  assert.equal(result.businessId, 2);
+  assert.equal(chosen.state.businesses.length, 2);
+  assert.ok(chosen.state.products.every((p) => p.businessId === 2));
+  assert.equal(chosen.state.users[0].businessId, 2);
+});
+
+test("an unknown SEED_BUSINESS_ID stops the seed", async () => {
+  const db = fakeDb({ businesses: [{ id: 1, name: "A" }] });
+  await assert.rejects(
+    seed(db.prisma, { ...ENV, SEED_BUSINESS_ID: "9" }, quiet),
+    /SEED_BUSINESS_ID 9: no such business/,
+  );
+  assert.equal(db.state.users.length, 0);
+  assert.equal(db.state.businesses.length, 1);
+});
+
+test("demo data in one business does not stop it in another (same SKUs and names)", async () => {
+  const sku = DEMO_DATA.products[0].sku;
+  const db = fakeDb({
+    businesses: [
+      { id: 1, name: "A" },
+      { id: 2, name: "B" },
+    ],
+    categories: [{ id: 1, name: "Demo Beverages", businessId: 1 }],
+    products: [{ id: 1, sku, name: "A's water", businessId: 1 }],
+  });
+
+  const result = await seed(db.prisma, { SEED_DEMO_DATA: "true", SEED_BUSINESS_ID: "2" }, quiet);
+
+  assert.deepEqual(result.demo, {
+    categories: DEMO_DATA.categories.length,
+    suppliers: DEMO_DATA.suppliers.length,
+    products: DEMO_DATA.products.length,
+  });
+  assert.equal(db.state.products.filter((p) => p.sku === sku).length, 2);
+  assert.deepEqual(db.state.products[0], { id: 1, sku, name: "A's water", businessId: 1 });
 });
 
 test("a demo product whose SKU does not start with DEMO- is refused", async () => {

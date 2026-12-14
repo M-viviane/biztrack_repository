@@ -3,7 +3,9 @@
 //
 // These tests use a fake Prisma client so they never touch a real database.
 
-const { test, beforeEach } = require("node:test");
+const { beforeEach } = require("node:test");
+// Each test runs inside business 1, like a logged-in request.
+const test = require("./helpers/businessTest");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 

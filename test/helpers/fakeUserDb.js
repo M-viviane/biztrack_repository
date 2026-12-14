@@ -2,6 +2,9 @@
 // refresh_tokens tables, behaving like Prisma for the calls the auth and
 // user code makes (where, select, include, { increment }, P2002, P2025).
 
+const { getTenantScope } = require("../../src/config/tenantContext");
+const { TEST_BUSINESS_ID } = require("./session");
+
 const ROLES = [
   { id: 1, name: "ADMIN" },
   { id: 2, name: "MANAGER" },
@@ -64,11 +67,14 @@ const createFakeUserDb = () => {
             target: ["email"],
           });
         }
+        // The real client's business-scope extension sets businessId from
+        // the request; this fake stands in for client + extension.
         const row = {
           id: state.users.length + 1,
           isActive: true,
           tokenVersion: 0,
           mustChangePassword: false,
+          businessId: getTenantScope()?.businessId ?? TEST_BUSINESS_ID,
           ...data,
         };
         state.users.push(row);

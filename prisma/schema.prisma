@@ -18,24 +18,66 @@ datasource db {
 // - every money column >= 0 (expense amount > 0)
 // Money is DECIMAL(12,2) everywhere (docs/adr/0001-money-as-decimal.md).
 // Timestamps are TIMESTAMPTZ(6); created_at defaults to now().
+//
+// Businesses (docs/adr/0005-business-data-isolation.md, migration
+// 20261213100000_business_data_isolation):
+// - Every table that holds a business's data has businessId (business_id),
+//   indexed, RESTRICT to businesses. Only Role, RefreshToken (reached through
+//   its user) and Business itself are global.
+// - Every link between two business tables is a COMPOSITE foreign key
+//   (child_id, business_id) -> parent (id, business_id), so the database
+//   itself refuses a row of one business that points at another's.
+//   That is why the parents have @@unique([id, businessId]).
+// - The app never sets businessId itself: the Prisma extension in
+//   src/config/tenantExtension.js adds it to every query from the logged-in
+//   user's business.
+
+model Business {
+  id         Int      @id @default(autoincrement())
+  name       String   @db.VarChar(255)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  categories         Category[]
+  products           Product[]
+  purchaseItems      PurchaseItem[]
+  purchases          Purchase[]
+  saleItems          SaleItem[]
+  sales              Sale[]
+  saleReturns        SaleReturn[]
+  saleReturnItems    SaleReturnItem[]
+  suppliers          Supplier[]
+  users              User[]
+  auditLogs          AuditLog[]
+  inventory          Inventory[]
+  inventoryMovements InventoryMovement[]
+  expenses           Expense[]
+
+  @@map("businesses")
+}
 
 model Category {
   id          Int      @id @default(autoincrement())
-  // Unique across active AND retired categories.
-  name        String   @unique @db.VarChar(255)
+  // Unique per business, across active AND retired categories.
+  name        String   @db.VarChar(255)
   description String?  @db.VarChar(255)
   created_at  DateTime @default(now()) @db.Timestamptz(6)
   isActive    Boolean  @default(true) @map("is_active")
+  businessId  Int      @map("business_id")
 
-  product Product[]
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product[]
 
+  @@unique([businessId, name])
+  @@unique([id, businessId])
+  @@index([businessId])
   @@map("categories")
 }
 
 model Product {
   id            Int      @id @default(autoincrement())
   name          String   @db.VarChar(255)
-  sku           String   @unique @db.VarChar(255)
+  // Unique per business: two businesses can both use SKU "SAM001".
+  sku           String   @db.VarChar(255)
   category_id   Int?
   // null = price not set yet (a product without a selling price cannot be sold)
   cost_price    Decimal? @db.Decimal(12, 2)
@@ -43,14 +85,19 @@ model Product {
   unit          String?  @db.VarChar(255)
   description   String?
   isActive      Boolean  @default(true) @map("is_active")
+  businessId    Int      @map("business_id")
 
-  categories         Category?           @relation(fields: [category_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  categories         Category?           @relation(fields: [category_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
   purchase_items     PurchaseItem[]
   sale_items         SaleItem[]
   sale_return_items  SaleReturnItem[]
   inventory          Inventory?
   inventoryMovements InventoryMovement[]
 
+  @@unique([businessId, sku])
+  @@unique([id, businessId])
+  @@index([businessId])
   @@map("product")
 }
 
@@ -61,12 +108,15 @@ model PurchaseItem {
   quantity    Int
   unit_cost   Decimal @db.Decimal(12, 2)
   total_cost  Decimal @db.Decimal(12, 2)
+  businessId  Int     @map("business_id")
 
-  purchases Purchase @relation(fields: [purchase_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  product   Product  @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  business  Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchases Purchase @relation(fields: [purchase_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  product   Product  @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([purchase_id])
   @@index([product_id])
+  @@index([businessId])
   @@map("purchase_items")
 }
 
@@ -88,16 +138,20 @@ model Purchase {
   voided_by   Int?
   voided_at   DateTime?    @db.Timestamptz(6)
   void_reason String?      @db.VarChar(500)
+  businessId  Int          @map("business_id")
 
-  suppliers Supplier? @relation(fields: [supplier_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  users     User?     @relation("PurchaseRecordedBy", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  voidedBy  User?     @relation("PurchaseVoidedBy", fields: [voided_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business  Business  @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  suppliers Supplier? @relation(fields: [supplier_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  users     User?     @relation("PurchaseRecordedBy", fields: [user_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  voidedBy  User?     @relation("PurchaseVoidedBy", fields: [voided_by, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
   purchase_items PurchaseItem[]
 
+  @@unique([id, businessId])
   @@index([supplier_id])
   @@index([user_id])
   @@index([status])
+  @@index([businessId, status])
   @@map("purchases")
 }
 
@@ -108,12 +162,17 @@ enum RecordStatus {
   VOIDED
 }
 
+// Global: ADMIN, MANAGER and STAFF mean the same in every business. An ADMIN
+// of one business is an ADMIN only inside it, because every query is scoped
+// to the user's business.
 model Role {
   id          Int      @id @default(autoincrement())
   name        String   @unique @db.VarChar(255)
   description String?  @db.VarChar(255)
   created_at  DateTime @default(now()) @db.Timestamptz(6)
 
+  // Never read users through a role: that would cross businesses
+  // (test/tenantSchema.test.js checks the code does not).
   users User[]
 
   @@map("roles")
@@ -133,13 +192,17 @@ model SaleItem {
   // How many of this line have come back through partial returns.
   // A database CHECK keeps it between 0 and quantity.
   returned_quantity Int      @default(0)
+  businessId        Int      @map("business_id")
 
-  product           Product          @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  sales             Sale             @relation(fields: [sale_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  business          Business         @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product           Product          @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  sales             Sale             @relation(fields: [sale_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
   sale_return_items SaleReturnItem[]
 
+  @@unique([id, businessId])
   @@index([product_id])
   @@index([sale_id])
+  @@index([businessId])
   @@map("sale_items")
 }
 
@@ -158,14 +221,18 @@ model Sale {
   voided_by   Int?
   voided_at   DateTime?    @db.Timestamptz(6)
   void_reason String?      @db.VarChar(500)
+  businessId  Int          @map("business_id")
 
+  business     Business     @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   sale_items   SaleItem[]
   sale_returns SaleReturn[]
-  users        User?        @relation("SaleSeller", fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  voidedBy     User?        @relation("SaleVoidedBy", fields: [voided_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  users        User?        @relation("SaleSeller", fields: [user_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  voidedBy     User?        @relation("SaleVoidedBy", fields: [voided_by, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
+  @@unique([id, businessId])
   @@index([user_id])
   @@index([status])
+  @@index([businessId, status])
   @@map("sales")
 }
 
@@ -180,13 +247,17 @@ model SaleReturn {
   reason       String   @db.VarChar(500)
   total_amount Decimal  @db.Decimal(12, 2)
   created_at   DateTime @default(now()) @db.Timestamptz(6)
+  businessId   Int      @map("business_id")
 
-  sales             Sale             @relation(fields: [sale_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  users             User             @relation("SaleReturnRecordedBy", fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business          Business         @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sales             Sale             @relation(fields: [sale_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  users             User             @relation("SaleReturnRecordedBy", fields: [user_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
   sale_return_items SaleReturnItem[]
 
+  @@unique([id, businessId])
   @@index([sale_id])
   @@index([user_id])
+  @@index([businessId])
   @@map("sale_returns")
 }
 
@@ -201,14 +272,17 @@ model SaleReturnItem {
   // The price the line was sold at, never a price from the client.
   unit_price   Decimal @db.Decimal(12, 2)
   total_price  Decimal @db.Decimal(12, 2)
+  businessId   Int     @map("business_id")
 
-  sale_returns SaleReturn @relation(fields: [return_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  sale_items   SaleItem   @relation(fields: [sale_item_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  product      Product    @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sale_returns SaleReturn @relation(fields: [return_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  sale_items   SaleItem   @relation(fields: [sale_item_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  product      Product    @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([return_id])
   @@index([sale_item_id])
   @@index([product_id])
+  @@index([businessId])
   @@map("sale_return_items")
 }
 
@@ -219,15 +293,21 @@ model Supplier {
   email      String?  @db.VarChar(255)
   address    String?  @db.VarChar(255)
   created_at DateTime @default(now()) @db.Timestamptz(6)
+  businessId Int      @map("business_id")
 
+  business  Business   @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   purchases Purchase[]
 
+  @@unique([id, businessId])
+  @@index([businessId])
   @@map("suppliers")
 }
 
 model User {
   id                 Int      @id @default(autoincrement())
   name               String   @db.VarChar(255)
+  // Unique across ALL businesses: one email = one account = one business,
+  // so login stays email + password (ADR 0005).
   email              String   @unique @db.VarChar(255)
   password           String?  @db.VarChar(255)
   role_id            Int?
@@ -241,7 +321,11 @@ model User {
   // true = the password was set by an admin (new account or forced reset).
   // Until the user picks their own, they can only change their password.
   mustChangePassword Boolean  @default(false) @map("must_change_password")
+  // The business this user works for. Every access token carries it, and
+  // every query of their requests is scoped to it.
+  businessId         Int      @map("business_id")
 
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   roles              Role?               @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   purchases          Purchase[]          @relation("PurchaseRecordedBy")
   sales              Sale[]              @relation("SaleSeller")
@@ -252,6 +336,8 @@ model User {
   refreshTokens      RefreshToken[]
   auditLogs          AuditLog[]          @relation("AuditActor")
 
+  @@unique([id, businessId])
+  @@index([businessId])
   @@map("users")
 }
 
@@ -266,25 +352,30 @@ model User {
 // RESTRICT, so a user with history cannot be deleted (users are only
 // ever deactivated). before is null for CREATE, after is null for DELETE.
 // Neither ever holds a password, hash or token (src/services/auditService.js).
+// An ADMIN sees only their own business's rows.
 model AuditLog {
-  id        Int         @id @default(autoincrement())
+  id         Int         @id @default(autoincrement())
   // The logged-in user who did it (never a value from the request body).
-  actor_id  Int
-  action    AuditAction
-  entity    AuditEntity
-  entity_id Int
-  before    Json?
-  after     Json?
+  actor_id   Int
+  action     AuditAction
+  entity     AuditEntity
+  // Points to a row of `entity` (no foreign key: it can be any table).
+  entity_id  Int
+  before     Json?
+  after      Json?
   // The client IP as Express sees it (trust proxy), null when unknown.
-  ip        String?     @db.VarChar(45)
-  timestamp DateTime    @default(now()) @db.Timestamptz(6)
+  ip         String?     @db.VarChar(45)
+  timestamp  DateTime    @default(now()) @db.Timestamptz(6)
+  businessId Int         @map("business_id")
 
-  actor User @relation("AuditActor", fields: [actor_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor    User     @relation("AuditActor", fields: [actor_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([timestamp])
   @@index([actor_id, timestamp])
   @@index([entity, entity_id, timestamp])
   @@index([action, timestamp])
+  @@index([businessId, timestamp])
   @@map("audit_logs")
 }
 
@@ -310,6 +401,8 @@ enum AuditEntity {
 // All tokens from one login share a familyId. Using a token revokes it and
 // issues a new one in the same family. If a revoked token is used again
 // (stolen and replayed), the whole family is revoked.
+// Global (no business_id): a token belongs to one user, and the business in
+// a refreshed access token always comes from that user's row (ADR 0005).
 model RefreshToken {
   id        Int       @id @default(autoincrement())
   userId    Int       @map("user_id")
@@ -327,19 +420,25 @@ model RefreshToken {
 }
 
 model Inventory {
-  id        Int      @id @default(autoincrement())
-  productId Int      @unique @map("product_id")
+  id         Int      @id @default(autoincrement())
+  productId  Int      @unique @map("product_id")
   // Never below 0: the database has CHECK (quantity >= 0)
   // (inventory_quantity_check from the consistent_schema migration; the
   // inventory_quantity_not_negative migration adds the same rule only where
   // it is missing. Prisma cannot describe CHECKs). Take stock only through
   // src/services/stockService.js (atomic decrement).
-  quantity  Int      @default(0)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  quantity   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  businessId Int      @map("business_id")
 
-  product Product @relation(fields: [productId], references: [id])
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product  @relation(fields: [productId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
+  // productId is already unique on its own; Prisma needs this pair unique
+  // too for the one-to-one composite link to the product.
+  @@unique([productId, businessId])
+  @@index([businessId])
   @@map("inventory")
 }
 
@@ -349,24 +448,27 @@ enum InventoryMovementType {
 }
 
 model InventoryMovement {
-  id        Int                   @id @default(autoincrement())
-  productId Int                   @map("product_id")
+  id         Int                   @id @default(autoincrement())
+  productId  Int                   @map("product_id")
   // Always > 0; type says the direction (CHECK constraint).
-  quantity  Int
-  type      InventoryMovementType
-  reference String?
-  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  quantity   Int
+  type       InventoryMovementType
+  reference  String?
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   // Who moved the stock (the logged-in user). Null only for movements
   // recorded before this column existed. Restrict: a user with stock
   // history cannot be deleted, so the record stays accountable.
-  userId    Int?                  @map("user_id")
+  userId     Int?                  @map("user_id")
+  businessId Int                   @map("business_id")
 
-  product Product @relation(fields: [productId], references: [id])
-  user    User?   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product  @relation(fields: [productId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  user     User?    @relation(fields: [userId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([productId])
   @@index([type])
   @@index([userId])
+  @@index([businessId])
   @@map("inventory_movements")
 }
 
@@ -379,6 +481,10 @@ model Expense {
   expenseDate DateTime @default(now()) @map("expense_date") @db.Timestamptz(6)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  businessId  Int      @map("business_id")
 
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([businessId])
   @@map("expenses")
 }

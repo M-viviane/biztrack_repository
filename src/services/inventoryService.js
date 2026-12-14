@@ -226,6 +226,18 @@ const getMovements = async () => {
 // GET MOVEMENTS BY PRODUCT
 // =========================
 const getMovementsByProduct = async (productId) => {
+  // 404 for a product that does not exist IN THIS BUSINESS (the lookup is
+  // scoped), like every other route that takes an id: another business's
+  // product id answers exactly like a missing one, never an empty 200.
+  // Deactivated products still exist, so their history stays readable.
+  const product = await prisma.product.findUnique({
+    where: { id: Number(productId) },
+    select: { id: true },
+  });
+  if (!product) {
+    throw new NotFoundError("Product not found");
+  }
+
   return await prisma.inventoryMovement.findMany({
     where: {
       productId: Number(productId),

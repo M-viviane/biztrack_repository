@@ -276,6 +276,7 @@ test("missing records are 404 NOT_FOUND", async () => {
     "expense",
     "inventory",
     "user",
+    "product",
   ]) {
     overrides[`${model}.findUnique`] = async () => null;
   }
@@ -286,6 +287,8 @@ test("missing records are 404 NOT_FOUND", async () => {
     "/api/sales/9",
     "/api/expenses/9",
     "/api/inventory/product/9",
+    // Missing product (or another business's): 404, not an empty list.
+    "/api/inventory/movements/product/9",
     "/api/users/9",
   ]) {
     assertError(await request("GET", url), 404, "NOT_FOUND");

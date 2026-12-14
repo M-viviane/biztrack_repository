@@ -8,12 +8,15 @@
 // when nothing changed, so CI can save it after one seed, seed again, and
 // diff the two: any difference means the second seed created something.
 //
+// It checks the business the seed uses (SEED_BUSINESS_ID, or the only
+// business: see prisma/seed.js); every count below is for that business.
+//
 // Always checked:
 // - the ADMIN, MANAGER and STAFF roles exist exactly once
-// - no demo category or supplier name appears twice
+// - no demo supplier name appears twice in the business
 // - every DEMO- product has at most one opening-stock movement
 // Flags:
-//   --expect-admin     exactly one ADMIN user
+//   --expect-admin     the business exists and has exactly one ADMIN user
 //   --expect-demo      every built-in demo record exists, each demo product
 //                      with stock has exactly one opening-stock movement
 //   --expect-no-demo   no built-in demo record exists
@@ -28,7 +31,13 @@ const {
   DEMO_DATA,
   DEMO_SKU_PREFIX,
   OPENING_STOCK_REFERENCE,
+  readBusinessSettings,
+  findSeedBusiness,
 } = require("../prisma/seed");
+const {
+  runAsSystem,
+  runWithBusiness,
+} = require("../src/config/tenantContext");
 
 const FLAGS = new Set([
   "--expect-admin",
@@ -49,21 +58,8 @@ if (has("--expect-demo") && has("--expect-no-demo")) {
   process.exit(2);
 }
 
-const check = async (prisma) => {
-  const problems = [];
-
-  const roleRows = await prisma.role.groupBy({
-    by: ["name"],
-    _count: { _all: true },
-  });
-  const roleCount = (name) =>
-    roleRows.find((r) => r.name === name)?._count._all ?? 0;
-  for (const { name } of ROLES) {
-    if (roleCount(name) !== 1) {
-      problems.push(`role ${name}: expected 1 row, found ${roleCount(name)}`);
-    }
-  }
-
+// The rows of one business: every query below runs as that business.
+const checkBusiness = async (prisma, problems) => {
   const admins = await prisma.user.count({ where: { roles: { name: "ADMIN" } } });
   if (has("--expect-admin") && admins !== 1) {
     problems.push(`expected exactly 1 ADMIN user, found ${admins}`);
@@ -142,12 +138,8 @@ const check = async (prisma) => {
   }
 
   const auditLogs = await prisma.auditLog.count();
-  if (has("--expect-no-audit") && auditLogs !== 0) {
-    problems.push(`expected no audit rows after seeding, found ${auditLogs}`);
-  }
 
-  const summary = {
-    roles: Object.fromEntries(ROLES.map(({ name }) => [name, roleCount(name)])),
+  return {
     counts: {
       users: await prisma.user.count(),
       admins,
@@ -163,6 +155,56 @@ const check = async (prisma) => {
       stock: p.inventory?.quantity ?? 0,
       openingStockMovements: p.inventoryMovements.length,
     })),
+  };
+};
+
+const check = async (prisma) => {
+  const problems = [];
+
+  const roleRows = await prisma.role.groupBy({
+    by: ["name"],
+    _count: { _all: true },
+  });
+  const roleCount = (name) =>
+    roleRows.find((r) => r.name === name)?._count._all ?? 0;
+  for (const { name } of ROLES) {
+    if (roleCount(name) !== 1) {
+      problems.push(`role ${name}: expected 1 row, found ${roleCount(name)}`);
+    }
+  }
+
+  const business = await findSeedBusiness(
+    prisma,
+    readBusinessSettings(process.env),
+  );
+  const businesses = await prisma.business.count();
+
+  let details = null;
+  if (business) {
+    details = await runWithBusiness(business.id, () =>
+      checkBusiness(prisma, problems),
+    );
+  } else if (
+    has("--expect-admin") ||
+    has("--expect-demo") ||
+    has("--expect-no-audit")
+  ) {
+    problems.push("no business to check: the seed has not created one");
+  }
+
+  // Audit rows of any business: right after a fresh seed there are none.
+  const allAuditLogs = await runAsSystem("check-seed: count audit rows", () =>
+    prisma.auditLog.count(),
+  );
+  if (has("--expect-no-audit") && allAuditLogs !== 0) {
+    problems.push(`expected no audit rows after seeding, found ${allAuditLogs}`);
+  }
+
+  const summary = {
+    roles: Object.fromEntries(ROLES.map(({ name }) => [name, roleCount(name)])),
+    businesses,
+    business: business ? { id: business.id, name: business.name } : null,
+    ...(details ?? { counts: null, demoProducts: [] }),
   };
 
   return { summary, problems };

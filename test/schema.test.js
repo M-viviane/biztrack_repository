@@ -26,6 +26,16 @@ const sql = migrationFolder
     )
   : "";
 
+const businessFolder = fs
+  .readdirSync(migrationsDir)
+  .find((name) => name.endsWith("_business_data_isolation"));
+const businessSql = businessFolder
+  ? fs.readFileSync(
+      path.join(migrationsDir, businessFolder, "migration.sql"),
+      "utf8",
+    )
+  : "";
+
 // { ModelName: "model body" }
 const models = Object.fromEntries(
   [...schema.matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)].map((m) => [
@@ -147,8 +157,16 @@ test("every updatedAt uses @updatedAt", () => {
 });
 
 // ---- UNIQUE -------------------------------------------------------------------
-test("category and role names are unique", () => {
-  assert.match(field("Category", "name"), /@unique/);
+test("category names are unique per business, role names are unique", () => {
+  // Since docs/adr/0005-business-data-isolation.md two businesses may both
+  // have a "Drinks" category, so the rule is (business, name).
+  assert.doesNotMatch(field("Category", "name"), /@unique/);
+  assert.match(models.Category, /@@unique\(\[businessId, name\]\)/);
+  assert.match(
+    businessSql,
+    /CREATE UNIQUE INDEX "categories_business_id_name_key" ON "categories"\("business_id", "name"\)/,
+  );
+  assert.match(businessSql, /DROP INDEX "categories_name_key"/);
   assert.match(field("Role", "name"), /@unique/);
   assert.match(
     sql,
