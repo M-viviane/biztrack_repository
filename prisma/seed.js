@@ -2,20 +2,29 @@
 // Run: npm run db:seed   (Prisma runs this file; see prisma.config.ts)
 // Decisions: docs/adr/0004-database-setup-and-seeding.md
 //
-// 1. Creates the ADMIN, MANAGER and STAFF roles.
-// 2. Creates the FIRST ADMIN from environment variables (there is no public
-//    sign-up, so this is how the business owner gets in):
+// 1. Creates the ADMIN, MANAGER and STAFF roles (shared by every business).
+// 2. Chooses the business the rows below belong to
+//    (docs/adr/0005-business-data-isolation.md), only when there is
+//    something to put in it:
+//      SEED_BUSINESS_ID=<id>            use this existing business
+//      otherwise the only business; with none, a new one named
+//      SEED_BUSINESS_NAME (default "My business"). With several businesses
+//      and no SEED_BUSINESS_ID the seed stops. Add more businesses with
+//      npm run business:create.
+// 3. Creates the FIRST ADMIN of that business from environment variables
+//    (there is no public sign-up, so this is how the owner gets in):
 //
 //      SEED_ADMIN_EMAIL=owner@shop.com
 //      SEED_ADMIN_PASSWORD=<at least 12 characters>
 //      SEED_ADMIN_NAME=Owner            (optional)
 //
-//    Skipped if those are not set, or if an admin already exists. It never
-//    changes an existing user. Remove SEED_ADMIN_PASSWORD from the
-//    environment once the admin exists.
-// 3. Only with SEED_DEMO_DATA=true, and never when NODE_ENV=production:
+//    Skipped if those are not set, if the business already has an admin, or
+//    if the email is used by any account (emails are unique across all
+//    businesses). It never changes an existing user. Remove
+//    SEED_ADMIN_PASSWORD from the environment once the admin exists.
+// 4. Only with SEED_DEMO_DATA=true, and never when NODE_ENV=production:
 //    demo categories, suppliers and products (SKUs start with DEMO-) with
-//    their opening stock. No demo users.
+//    their opening stock, in that business. No demo users.
 //
 // Safe to run again: it only creates what is missing and never updates or
 // deletes anything. The whole run is one transaction under a PostgreSQL
@@ -29,6 +38,10 @@ require("dotenv").config({ quiet: true });
 
 const { z } = require("zod");
 
+const {
+  runAsSystem,
+  runWithBusiness,
+} = require("../src/config/tenantContext");
 const { hashPassword } = require("../src/utils/password");
 
 // The roles the app checks in roleMiddleware.
@@ -146,6 +159,30 @@ const adminEnvSchema = z.object({
   SEED_ADMIN_NAME: z.string().trim().min(1).max(100).default("Owner"),
 });
 
+const DEFAULT_BUSINESS_NAME = "My business";
+
+const emptyIsUnset = (value) => (value === "" ? undefined : value);
+
+const businessEnvSchema = z.object({
+  SEED_BUSINESS_ID: z.preprocess(
+    emptyIsUnset,
+    z.coerce
+      .number({ error: "SEED_BUSINESS_ID must be a whole number" })
+      .int("SEED_BUSINESS_ID must be a whole number")
+      .positive("SEED_BUSINESS_ID must be a positive number")
+      .optional(),
+  ),
+  SEED_BUSINESS_NAME: z.preprocess(
+    emptyIsUnset,
+    z
+      .string()
+      .trim()
+      .min(1, "SEED_BUSINESS_NAME must not be blank")
+      .max(255, "SEED_BUSINESS_NAME must not exceed 255 characters")
+      .default(DEFAULT_BUSINESS_NAME),
+  ),
+});
+
 // Only the exact value "true" turns demo data on. An empty value counts as
 // not set; anything else (a typo like "yes") stops the seed.
 const demoEnvSchema = z.object({
@@ -181,6 +218,60 @@ const readAdminSettings = (env) => {
   };
 };
 
+const readBusinessSettings = (env) => {
+  const parsed = businessEnvSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new Error(`Invalid business settings:\n${formatIssues(parsed.error)}`);
+  }
+  return {
+    id: parsed.data.SEED_BUSINESS_ID ?? null,
+    name: parsed.data.SEED_BUSINESS_NAME,
+  };
+};
+
+// The business the seed works in, without creating one: SEED_BUSINESS_ID,
+// or the only business. null when there is none yet. Also used by
+// scripts/check-seed.js, so the check looks at the same business.
+const findSeedBusiness = async (prisma, settings) => {
+  if (settings.id !== null) {
+    const chosen = await prisma.business.findUnique({
+      where: { id: settings.id },
+    });
+    if (!chosen) {
+      throw new Error(`SEED_BUSINESS_ID ${settings.id}: no such business`);
+    }
+    return chosen;
+  }
+
+  const count = await prisma.business.count();
+  if (count === 0) return null;
+  if (count > 1) {
+    throw new Error(
+      `There are ${count} businesses: set SEED_BUSINESS_ID to the one to seed`,
+    );
+  }
+  return prisma.business.findFirst();
+};
+
+const resolveSeedBusiness = async (prisma, settings, log = console.info) => {
+  const existing = await findSeedBusiness(prisma, settings);
+  if (existing) {
+    log(`Business: using business ${existing.id}`);
+    return existing;
+  }
+  const created = await prisma.business.create({
+    data: { name: settings.name },
+  });
+  log(`Business: created business ${created.id}`);
+  return created;
+};
+
+const requireBusinessId = (businessId, what) => {
+  if (!Number.isInteger(businessId) || businessId <= 0) {
+    throw new Error(`${what} needs the id of the business to seed`);
+  }
+};
+
 const readDemoSettings = (env) => {
   const parsed = demoEnvSchema.safeParse(env);
   if (!parsed.success) {
@@ -211,16 +302,20 @@ const seedRoles = async (prisma, log = console.info) => {
 
 // Returns what it did: "skipped-no-env" | "skipped-admin-exists" |
 // "skipped-email-taken" | "created".
+// businessId is written explicitly (the business-scope extension would set
+// it too) so the rows are right even through a client without it.
 const seedFirstAdmin = async (
   prisma,
   env = process.env,
   log = console.info,
+  businessId,
 ) => {
   const admin = readAdminSettings(env);
   if (!admin) {
     log("First admin: SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD not set, skipped");
     return "skipped-no-env";
   }
+  requireBusinessId(businessId, "The first admin");
 
   const adminRole = await prisma.role.findUnique({ where: { name: "ADMIN" } });
   if (!adminRole) {
@@ -228,16 +323,19 @@ const seedFirstAdmin = async (
   }
 
   const existingAdmin = await prisma.user.findFirst({
-    where: { role_id: adminRole.id },
+    where: { role_id: adminRole.id, businessId },
   });
   if (existingAdmin) {
-    log("First admin: an ADMIN already exists, skipped");
+    log("First admin: this business already has an ADMIN, skipped");
     return "skipped-admin-exists";
   }
 
-  const sameEmail = await prisma.user.findUnique({
-    where: { email: admin.email },
-  });
+  // Emails are unique across all businesses, so look in all of them.
+  const sameEmail = await runAsSystem("seed: emails are global", () =>
+    prisma.user.findUnique({
+      where: { email: admin.email },
+    }),
+  );
   if (sameEmail) {
     log(
       `First admin: ${admin.email} is already used by another account, skipped`,
@@ -252,6 +350,7 @@ const seedFirstAdmin = async (
       password: await hashPassword(admin.password),
       role_id: adminRole.id,
       mustChangePassword: false, // the owner chose this password
+      businessId,
     },
   });
   log(`First admin: created ${admin.email}`);
@@ -268,6 +367,7 @@ const seedDemoData = async (
   { enabled, production },
   log = console.info,
   data = DEMO_DATA,
+  businessId,
 ) => {
   if (!enabled) {
     log("Demo data: SEED_DEMO_DATA is not true, skipped");
@@ -285,16 +385,18 @@ const seedDemoData = async (
       );
     }
   }
+  requireBusinessId(businessId, "Demo data");
 
   const created = { categories: 0, suppliers: 0, products: 0 };
 
   const categoryIds = new Map();
   for (const category of data.categories) {
-    let row = await prisma.category.findUnique({
-      where: { name: category.name },
+    // Category names are unique per business.
+    let row = await prisma.category.findFirst({
+      where: { businessId, name: category.name },
     });
     if (!row) {
-      row = await prisma.category.create({ data: category });
+      row = await prisma.category.create({ data: { ...category, businessId } });
       created.categories += 1;
     }
     categoryIds.set(category.name, row.id);
@@ -304,28 +406,33 @@ const seedDemoData = async (
   // That is safe here because every seed run holds the seed lock.
   for (const supplier of data.suppliers) {
     const existing = await prisma.supplier.findFirst({
-      where: { name: supplier.name },
+      where: { businessId, name: supplier.name },
     });
     if (!existing) {
-      await prisma.supplier.create({ data: supplier });
+      await prisma.supplier.create({ data: { ...supplier, businessId } });
       created.suppliers += 1;
     }
   }
 
   for (const { category, openingStock, ...fields } of data.products) {
-    const existing = await prisma.product.findUnique({
-      where: { sku: fields.sku },
+    // SKUs are unique per business.
+    const existing = await prisma.product.findFirst({
+      where: { businessId, sku: fields.sku },
     });
     if (existing) continue;
 
     const product = await prisma.product.create({
-      data: { ...fields, category_id: categoryIds.get(category) ?? null },
+      data: {
+        ...fields,
+        category_id: categoryIds.get(category) ?? null,
+        businessId,
+      },
     });
     created.products += 1;
 
     if (openingStock > 0) {
       await prisma.inventory.create({
-        data: { productId: product.id, quantity: openingStock },
+        data: { productId: product.id, quantity: openingStock, businessId },
       });
       await prisma.inventoryMovement.create({
         data: {
@@ -333,6 +440,7 @@ const seedDemoData = async (
           quantity: openingStock,
           type: "IN",
           reference: OPENING_STOCK_REFERENCE,
+          businessId,
         },
       });
     }
@@ -354,15 +462,30 @@ const seed = async (
   log = console.info,
   { demoData = DEMO_DATA } = {},
 ) => {
-  readAdminSettings(env);
+  const adminSettings = readAdminSettings(env);
   const demoSettings = readDemoSettings(env);
+  const businessSettings = readBusinessSettings(env);
+  // A business is chosen (or created) only when something goes in it.
+  const needsBusiness =
+    adminSettings !== null || (demoSettings.enabled && !demoSettings.production);
 
   return prisma.$transaction(async (tx) => {
     await takeSeedLock(tx);
     await seedRoles(tx, log);
-    const admin = await seedFirstAdmin(tx, env, log);
-    const demo = await seedDemoData(tx, demoSettings, log, demoData);
-    return { admin, demo };
+    const business = needsBusiness
+      ? await resolveSeedBusiness(tx, businessSettings, log)
+      : null;
+    // The rows are written as that business, like a request of its users.
+    const inBusiness = (work) =>
+      business ? runWithBusiness(business.id, work) : work();
+
+    const admin = await inBusiness(() =>
+      seedFirstAdmin(tx, env, log, business?.id),
+    );
+    const demo = await inBusiness(() =>
+      seedDemoData(tx, demoSettings, log, demoData, business?.id),
+    );
+    return { businessId: business?.id ?? null, admin, demo };
   }, SEED_TRANSACTION_OPTIONS);
 };
 
@@ -381,11 +504,15 @@ if (require.main === module) {
 
 module.exports = {
   ROLES,
+  DEFAULT_BUSINESS_NAME,
   DEMO_DATA,
   DEMO_SKU_PREFIX,
   OPENING_STOCK_REFERENCE,
   SEED_TRANSACTION_OPTIONS,
   readDemoSettings,
+  readBusinessSettings,
+  findSeedBusiness,
+  resolveSeedBusiness,
   seedRoles,
   seedFirstAdmin,
   seedDemoData,

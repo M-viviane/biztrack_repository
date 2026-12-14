@@ -154,9 +154,59 @@ admin (the business owner) is created by the seed from these variables:
 SEED_ADMIN_EMAIL=owner@shop.com SEED_ADMIN_PASSWORD='a-long-secret-password' npm run db:seed
 ```
 
-It is skipped if an admin already exists, and a bad value stops it with a
-clear message. Remove `SEED_ADMIN_PASSWORD` from the environment afterwards.
-That admin then creates everyone else (see [Managing users](#managing-users-admin)).
+It is skipped if the business already has an admin, and a bad value stops it
+with a clear message. Remove `SEED_ADMIN_PASSWORD` from the environment
+afterwards. That admin then creates everyone else (see [Managing users](#managing-users-admin)).
+
+The admin and the demo data belong to a **business** (see
+[Business data isolation](#business-data-isolation)). With no business in
+the database, the seed creates one:
+
+| Variable             | What it is                                                                 |
+| -------------------- | -------------------------------------------------------------------------- |
+| `SEED_BUSINESS_NAME` | Name of the business the seed creates when there is none (default `My business`) |
+| `SEED_BUSINESS_ID`   | Seed this existing business. Required when the database has several businesses |
+
+With exactly one business, the seed uses it. The roles are global and are
+always seeded.
+
+### 7. Add another business
+
+Each customer business is created with its own first admin, from
+environment variables only (never command-line arguments, which end up in
+shell history):
+
+```bash
+BUSINESS_NAME='Corner Shop' \
+BUSINESS_ADMIN_EMAIL=owner@corner.shop \
+BUSINESS_ADMIN_PASSWORD='a-temporary-password' \
+npm run business:create
+```
+
+`BUSINESS_ADMIN_NAME` is optional. The password must be 12–72 characters;
+the admin must change it at first login. It refuses an email that already
+exists (emails are unique across all businesses) and a business name that
+already exists. Everything is created in one transaction, and it prints only
+the new business id and the admin email. Run `npm run db:seed` first (it
+needs the ADMIN role).
+
+### Before migrating staging or production
+
+The migration `20261213100000_business_data_isolation` gives every existing
+row to one new business, `Default business`. Before it runs on a shared
+database (staging, production):
+
+1. Run the **read-only** preflight against that database and read the
+   report (counts only, no data):
+   `DATABASE_URL=... npm run tenancy:preflight`
+2. Take a backup and check it can be restored.
+3. Get the database owner's approval that all existing data belongs to one
+   business.
+4. Only then run `npm run db:migrate`.
+
+After the migration, access tokens issued before it are refused (401):
+users refresh or log in again. Details in
+[ADR 0005](docs/adr/0005-business-data-isolation.md).
 
 ## npm scripts
 
@@ -173,6 +223,9 @@ That admin then creates everyone else (see [Managing users](#managing-users-admi
 | `npm run db:migrate:dev` | Create a new migration after changing `prisma/schema.prisma`       |
 | `npm run db:seed`        | Add the roles, the first admin and optional demo data (see step 4) |
 | `npm run db:check-seed`  | Check what the seed left in the database (read-only)               |
+| `npm run business:create` | Create a business and its first admin (see step 7)                |
+| `npm run tenancy:preflight` | Read-only report before the business migration (see above)      |
+| `npm run db:test-database` | Create, migrate and test a disposable `biztrack_*_test` database (see Testing) |
 | `npm run smoke:auth`     | Smoke-test accounts and sessions on a running server (see Testing) |
 | `npm run smoke:money`    | Smoke-test exact money on a running server (see Testing)           |
 | `npm run smoke:schema`   | Smoke-test the database rules on a running server (see Testing)    |
@@ -713,6 +766,39 @@ change, and pass the actor from the request (`actorFromRequest(req)`, or
 every write route: a new one must be added there (or to its not-audited
 list, with a reason), or the tests fail.
 
+### Business data isolation
+
+Many businesses share one BizTrack server and one database, and each one
+sees **only its own data**. Every user belongs to exactly one business.
+
+- **The business comes from your access token**, never from the request.
+  At login the token gets your user's `businessId`; every request runs in
+  that business. A `businessId` sent in the body, query, URL or headers is
+  ignored for choosing the business, and naming another business in data is
+  refused.
+- **Another business's record does not exist for you.** Reading, changing,
+  deleting, voiding or returning a record of another business, or listing
+  the stock movements of its product, answers exactly like an id that does
+  not exist: `404 NOT_FOUND`. Using its id in your data (for example
+  another business's product in a sale, or its category in a product) gets
+  exactly the answer an id that does not exist gets (`404 NOT_FOUND`, or
+  `400` where the endpoint answers 400 for a missing linked id), and
+  nothing is written.
+- **Lists, reports, the dashboard and the audit log** count and show only
+  your business.
+- **SKUs and category names are unique per business.** Two businesses can
+  both sell SKU `PROD001`; a second `PROD001` in the same business is
+  `409 CONFLICT`.
+- **Tokens from before this change** carry no business and are refused with
+  `401`; refresh (`POST /api/auth/refresh`) or log in again. A token whose
+  business does not match its user's business is also `401`.
+- Emails are unique across **all** businesses, so login needs only email
+  and password.
+
+How it works (one shared database, a `business_id` on every business
+table, a Prisma extension that scopes every query and fails closed, and
+composite foreign keys): [ADR 0005](docs/adr/0005-business-data-isolation.md).
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
@@ -941,7 +1027,8 @@ prisma/
 src/
   server.js           checks the config, then starts the server
   app.js              Express app: middleware and routes (no port, so tests can load it)
-  config/             env.js (config check), security.js (CORS, proxy, rate limits) and prisma.js (database client)
+  config/             env.js (config check), security.js (CORS, proxy, rate limits), prisma.js (database client),
+                      tenantContext.js (the current business, per request) and tenantExtension.js (scopes every query to it)
   routes/             URLs, plus which login and roles each one needs
   middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler, security
   controllers/        read the request, send the response
@@ -950,6 +1037,9 @@ src/
   utils/              helpers (JWT, passwords, money, AppError classes)
 scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js: smoke tests against a running server
                       check-seed.js: read-only check of what the seed left (npm run db:check-seed)
+                      create-business.js: a new business and its first admin (npm run business:create)
+                      tenancy-preflight.js: read-only report before the business migration (npm run tenancy:preflight)
+                      disposable-db.js, testDatabaseGuard.js: the guarded test database (npm run db:test-database)
 docs/adr/             architecture decision records (why things are the way they are)
 test/                 automated tests (*.test.js)
 ```
@@ -971,22 +1061,46 @@ behaves like Postgres where it matters: requests interleave, the conditional
 update is atomic, negative stock is refused, and a failed transaction is
 rolled back.
 
-### Seed tests on real PostgreSQL
+### Tests on real PostgreSQL
 
-`test/seed.db.test.js` runs the seed on a real database: twice in a row,
-four times at the same moment (the advisory lock), with a database error
-part-way through (the rollback), and with demo data off or in production.
-It is skipped unless `SEED_TEST_DATABASE_URL` is set, and it refuses any
-database whose name does not end with `_test`. Use a scratch database, never
-your development one:
+Two test files need a real database and are **skipped** unless
+`SEED_TEST_DATABASE_URL` is set:
+
+- `test/seed.db.test.js` runs the seed: twice in a row, four times at the
+  same moment (the advisory lock), with a database error part-way through
+  (the rollback), with demo data off or in production, and the same demo
+  SKUs in two businesses.
+- `test/tenancy.db.test.js` checks [business data isolation](#business-data-isolation)
+  through the real API: business A gets exactly the "missing id" answer
+  (404) for every id of business B on all 27 id routes, cannot link B's ids,
+  sees only its own lists, reports and audit log, can reuse B's SKU but not
+  its own (409); plus 300 interleaved requests, concurrent writes, token
+  checks, missing business context and the composite foreign keys.
+
+**Never point them at your development database.** Many files load `.env`,
+and `.env` fills in any variable that is not set, so an unset or empty
+`DATABASE_URL` silently means your development database. Use the guarded
+script, which uses the server, user and password of `.env` but only a
+database named `biztrack_<name>_test`:
 
 ```bash
-DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/biztrack_seed_test npm run db:migrate
-SEED_TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/biztrack_seed_test npm test
+npm run db:test-database -- create  biztrack_isolation_test   # refuses if it already exists
+npm run db:test-database -- migrate biztrack_isolation_test
+npm run db:test-database -- test    biztrack_isolation_test   # the whole suite, DB tests included
 ```
 
-It only adds rows (demo rows with a random tag); drop the scratch database
-when you are done.
+Every step refuses, before connecting, a name that is not
+`biztrack_<name>_test`, the `.env` database, `postgres`/`template*`, or a
+host other than localhost. `migrate` and `test` then ask the server
+`SELECT current_database()` and stop unless it is that database; Prisma is
+started with `DATABASE_URL` set explicitly, so `.env` cannot replace it.
+The test files themselves check the name and `current_database()` again
+before writing anything (`scripts/testDatabaseGuard.js`). The script never
+drops or empties a database, and `create` never touches one that already
+exists; the tests only add rows (new
+businesses with a random tag). Drop the test database yourself when you no
+longer need it. To use a different server, set `TEST_DATABASE_URL` (the
+same rules apply).
 
 ### Smoke test on a running server (e.g. staging)
 

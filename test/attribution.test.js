@@ -280,7 +280,7 @@ test("services refuse to record anything without a user id (401)", async () => {
 
 test("a token for a user that no longer exists cannot record a purchase (401)", async () => {
   // Signed for user 99, who is not in the database.
-  const ghost = { token: signAccessToken({ id: 99, tokenVersion: 0 }) };
+  const ghost = { token: signAccessToken({ id: 99, tokenVersion: 0, businessId: 1 }) };
   const res = await as(ghost).post("/api/purchase", {
     supplierId: 2,
     items: [{ productId: 3, quantity: 1, unitCost: 100 }],

@@ -65,7 +65,17 @@ const refreshSession = async (refreshToken) => {
   const stored = await prisma.refreshToken.findUnique({
     where: { tokenHash: hashToken(refreshToken) },
     include: {
-      user: { select: { id: true, isActive: true, tokenVersion: true } },
+      // businessId goes into the new access token. Refresh tokens are not
+      // business data (they belong to one user), so this runs without a
+      // business in context; the user row comes from the token's own link.
+      user: {
+        select: {
+          id: true,
+          isActive: true,
+          tokenVersion: true,
+          businessId: true,
+        },
+      },
     },
   });
 
