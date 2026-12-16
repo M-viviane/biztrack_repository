@@ -22,6 +22,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
+  validate(expenseRequests.list),
   expenseController.getExpenses,
 );
 

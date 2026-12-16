@@ -22,7 +22,8 @@
     "smoke:stock": "node scripts/smoke-stock.js",
     "smoke:sale-cost": "node scripts/smoke-sale-cost.js",
     "smoke:void": "node scripts/smoke-void.js",
-    "smoke:audit": "node scripts/smoke-audit.js"
+    "smoke:audit": "node scripts/smoke-audit.js",
+    "smoke:lists": "node scripts/smoke-lists.js"
   },
   "keywords": [],
   "author": "",

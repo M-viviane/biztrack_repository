@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 
 const { idParams } = require("./common");
 const { emailField } = require("./authvalidator");
@@ -29,13 +30,22 @@ const changeRoleSchema = z.object({
 
 // Ready to pass to validate()
 // (deactivate / activate / reset-password take only the :id)
+// Query of GET /api/users.
+const listUsersSchema = listQuery({
+  sortFields: ["id", "name", "email", "created_at"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+});
+
 const userRequests = {
+  list: { query: listUsersSchema },
   byId: { params: idParams() },
   create: { body: createUserSchema },
   changeRole: { params: idParams(), body: changeRoleSchema },
 };
 
 module.exports = {
+  listUsersSchema,
   ROLE_NAMES,
   createUserSchema,
   changeRoleSchema,

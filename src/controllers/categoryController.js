@@ -11,9 +11,8 @@ const createCategory = async (req, res) => {
 
 // GET ALL CATEGORIES
 const getCategories = async (req, res) => {
-  const categories = await categoryService.getCategories();
-
-  res.status(200).json({ data: categories });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await categoryService.getCategories(req.query));
 };
 
 // GET CATEGORY BY ID

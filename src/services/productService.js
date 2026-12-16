@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 const { toMoneyOrNull } = require("../utils/money");
@@ -75,18 +76,35 @@ const createProduct = async (data, actor) => {
   });
 };
 
-// GET ALL ACTIVE PRODUCTS
-const getProducts = async () => {
-  const products = await prisma.product.findMany({
-    where: {
-      isActive: true,
-    },
-    orderBy: {
-      id: "asc",
-    },
-  });
+// Prisma "contains" becomes SQL ILIKE %text% WITHOUT escaping, so % and _
+// in the search would be wildcards ("%" would match every product).
+// Escaped with a backslash (PostgreSQL's default LIKE escape), they are
+// searched as plain characters.
+const likeLiteral = (text) => text.replace(/[\\%_]/g, (char) => `\\${char}`);
 
-  return products;
+// LIST PRODUCTS (one page). query is checked by Zod (listProductsSchema).
+// Active products unless isActive=false is asked (ADMIN only, checked in
+// the controller). search matches the name OR the SKU, any case.
+const getProducts = async ({
+  page,
+  limit,
+  sort,
+  order,
+  search,
+  categoryId,
+  isActive = true,
+}) => {
+  const where = { isActive };
+  if (categoryId !== undefined) where.category_id = categoryId;
+  if (search !== undefined) {
+    const text = likeLiteral(search);
+    where.OR = [
+      { name: { contains: text, mode: "insensitive" } },
+      { sku: { contains: text, mode: "insensitive" } },
+    ];
+  }
+
+  return paginate("product", { where, page, limit, sort, order });
 };
 
 // GET PRODUCT BY ID

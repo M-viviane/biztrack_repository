@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
 
 // Input is already checked by Zod (src/validators/categoryvalidator.js):
@@ -77,13 +78,16 @@ const createCategory = async ({ name, description }) => {
 // =========================
 // GET ALL ACTIVE CATEGORIES
 // =========================
-const getCategories = async () => {
-  return await prisma.category.findMany({
+// Active categories, one page; query is checked by Zod (listCategoriesSchema).
+const getCategories = async ({ page, limit, sort, order }) =>
+  paginate("category", {
     where: { isActive: true },
     include: activeProducts,
-    orderBy: { id: "asc" },
+    page,
+    limit,
+    sort,
+    order,
   });
-};
 
 // =========================
 // GET CATEGORY BY ID

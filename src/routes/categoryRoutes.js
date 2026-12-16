@@ -16,6 +16,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER"),
+  validate(categoryRequests.list),
   categoryController.getCategories,
 );
 

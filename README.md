@@ -233,6 +233,7 @@ users refresh or log in again. Details in
 | `npm run smoke:sale-cost` | Check on a running server that sales keep their cost (see Testing) |
 | `npm run smoke:void`     | Smoke-test voids and returns on a running server (see Testing)     |
 | `npm run smoke:audit`    | Smoke-test the audit log on a running server (see Testing)         |
+| `npm run smoke:lists`    | Check paginated lists on a running server, read-only (see Testing) |
 
 ## Using the API
 
@@ -799,6 +800,99 @@ How it works (one shared database, a `business_id` on every business
 table, a Prisma extension that scopes every query and fails closed, and
 composite foreign keys): [ADR 0005](docs/adr/0005-business-data-isolation.md).
 
+### Lists: pagination, sorting, search and filters
+
+Every list returns **one page**, never the whole table:
+
+```json
+{
+  "data": [{ "id": 41, "total_amount": "1500.00", "sale_date": "..." }],
+  "meta": { "page": 2, "limit": 20, "total": 57 }
+}
+```
+
+`total` is the number of rows that match **all** your filters, before
+paging (here: 57 sales, so 3 pages of 20). `data` is still the list, so
+code that reads `data` keeps working.
+
+**Query parameters on every list:**
+
+| Parameter | Default | Rules |
+| --------- | ------- | ----- |
+| `page`    | `1`     | whole number ≥ 1. A page past the end returns `data: []` with the real `total` |
+| `limit`   | `20`    | whole number from 1 to **100** |
+| `sort`    | see below | one of the fields listed for that endpoint |
+| `order`   | see below | `asc` or `desc` |
+
+Rows with the same sort value (same date, same name) are ordered by `id`, so
+paging never shows a row twice or skips one. With no `sort`/`order`, each
+list keeps the order it always had.
+
+| Endpoint | `sort` fields (default first) | Default order | Filters |
+| -------- | ----------------------------- | ------------- | ------- |
+| `GET /api/products` | `id`, `name`, `sku`, `cost_price`, `selling_price` | `asc` | `search`, `categoryId`, `isActive` |
+| `GET /api/sales` | `id`, `sale_date`, `total_amount` | `desc` (newest first) | `startDate`, `endDate` on `sale_date` |
+| `GET /api/purchase` | `id`, `purchase_date`, `total_amount` | `asc` | `startDate`, `endDate` on `purchase_date` |
+| `GET /api/expenses` | `id`, `expenseDate`, `amount`, `title` | `asc` | `startDate`, `endDate` on `expenseDate` |
+| `GET /api/inventory/movements` | `createdAt`, `id`, `quantity` | `asc` | `startDate`, `endDate` on `createdAt` |
+| `GET /api/inventory/movements/product/:productId` | `createdAt`, `id`, `quantity` | `asc` | `startDate`, `endDate` on `createdAt` |
+| `GET /api/inventory` | `id`, `quantity`, `updatedAt` | `asc` | – |
+| `GET /api/suppliers` | `id`, `name`, `created_at` | `asc` | – |
+| `GET /api/category` | `id`, `name`, `created_at` | `asc` | – (active categories) |
+| `GET /api/users` | `id`, `name`, `email`, `created_at` | `asc` | – |
+
+**Filters:**
+
+- `startDate`, `endDate`: a day (`2026-12-01`) or an exact time with a time
+  zone (`2026-12-01T08:30:00Z`). A day is a whole **Kigali** day, as in the
+  reports: `endDate=2026-12-31` includes everything up to 23:59:59 that day.
+  Either one can be given alone. An impossible date (`2026-02-30`) or an
+  `endDate` before `startDate` is a 400.
+- `search` (products): finds the text anywhere in the **name or the SKU**,
+  ignoring case. `%` and `_` are searched as plain characters. 1–100
+  characters.
+- `categoryId` (products): only products of that category.
+- `isActive` (products): `true` (the default, active products) or `false`
+  (retired products, **ADMIN only**: other roles get 403).
+
+Filters, sorting and paging combine:
+
+```bash
+# Sales of December 2026, biggest first, second page of 50
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:5000/api/sales?startDate=2026-12-01&endDate=2026-12-31&sort=total_amount&order=desc&page=2&limit=50"
+
+# Active products of category 3 whose name or SKU contains "cola", by name
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:5000/api/products?search=cola&categoryId=3&sort=name"
+
+# Retired products (ADMIN)
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:5000/api/products?isActive=false"
+
+# Stock movements of one day
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:5000/api/inventory/movements?startDate=2026-12-05&endDate=2026-12-05"
+```
+
+Every value is checked with Zod before the database is used: a `limit`
+over 100, a `page` of 0, a `sort` field that is not in the list, an `order`
+other than `asc`/`desc`, a bad date or an **unknown parameter** is a
+`400 VALIDATION_ERROR` naming the field. `sort` is matched against a fixed
+list, never passed to the database as text. Lists are always inside your
+business ([Business data isolation](#business-data-isolation)), so `total`
+never counts another business's rows.
+
+The audit log (`GET /api/audit-logs`) was paginated before this and keeps
+its own parameters (`page`, `pageSize`, `from`, `to`) and response
+(`data: { logs, pagination }`); see [Audit log](#audit-log-who-changed-what-and-when).
+
+**Indexes.** Every list filters by business first, so each index starts
+with `business_id`: `(business_id, sale_date)`, `(business_id, purchase_date)`,
+`(business_id, expense_date)`, `(business_id, created_at)` on movements, and
+`(business_id, name)`, `(business_id, category_id)`, `(business_id, is_active)`
+on products (SKU uses the unique `(business_id, sku)`). Migration
+`20261216100000_list_filter_indexes`.
+
 ### Endpoints and who can call them
 
 "Everyone" means any logged-in user with the ADMIN, MANAGER or STAFF role.
@@ -875,7 +969,8 @@ tests fail.
 Deleting a product does not remove it. It is **retired** (`isActive = false`),
 so past sales and purchases still point to it.
 
-- Retired products are hidden from product lists, and from `GET /:id` for
+- Retired products are hidden from product lists (an ADMIN can list them
+  with `GET /api/products?isActive=false`), and from `GET /:id` for
   everyone except ADMIN.
 - They cannot be edited, sold, purchased or stocked in (**409**). Stock-out
   is still allowed, to write off what is left.
@@ -895,6 +990,9 @@ A successful response puts the result under `data`:
 ```json
 { "data": { "id": 1, "name": "Soap", "sku": "SOAP-1" } }
 ```
+
+Lists add `meta: { page, limit, total }` next to `data` (see
+[Lists](#lists-pagination-sorting-search-and-filters)).
 
 A failed response always has the same shape:
 
@@ -1033,9 +1131,10 @@ src/
   middleware/         authMiddleware (login), roleMiddleware (roles), validator, errorHandler, security
   controllers/        read the request, send the response
   services/           business rules and database work
-  validators/         Zod schemas for request params, query and bodies (one file per resource)
-  utils/              helpers (JWT, passwords, money, AppError classes)
-scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js: smoke tests against a running server
+  validators/         Zod schemas for request params, query and bodies (one file per resource;
+                      listQuery.js: page, limit, sort, order and date ranges shared by every list)
+  utils/              helpers (JWT, passwords, money, pagination, AppError classes)
+scripts/              smoke-auth.js, smoke-money.js, smoke-schema.js, smoke-stock.js, smoke-sale-cost.js, smoke-void.js, smoke-audit.js, smoke-lists.js: smoke tests against a running server
                       check-seed.js: read-only check of what the seed left (npm run db:check-seed)
                       create-business.js: a new business and its first admin (npm run business:create)
                       tenancy-preflight.js: read-only report before the business migration (npm run tenancy:preflight)
@@ -1055,6 +1154,10 @@ npm test
 The tests use a **fake database**, so they never touch real data and do not
 need PostgreSQL or a `.env` file. They run on Node 20.19+ and Node 24.
 
+`test/listPagination.test.js` checks every list's paging, sorting, date
+ranges and product filters (the exact database query each one makes), and
+`test/listPagination.db.test.js` checks them on real PostgreSQL (see below).
+
 `test/stockConcurrency.test.js` fires **20 sales at once for 10 units** and
 checks that exactly 10 succeed and the stock ends at 0. Its fake database
 behaves like Postgres where it matters: requests interleave, the conditional
@@ -1063,7 +1166,7 @@ rolled back.
 
 ### Tests on real PostgreSQL
 
-Two test files need a real database and are **skipped** unless
+Three test files need a real database and are **skipped** unless
 `SEED_TEST_DATABASE_URL` is set:
 
 - `test/seed.db.test.js` runs the seed: twice in a row, four times at the
@@ -1076,6 +1179,11 @@ Two test files need a real database and are **skipped** unless
   sees only its own lists, reports and audit log, can reuse B's SKU but not
   its own (409); plus 300 interleaved requests, concurrent writes, token
   checks, missing business context and the composite foreign keys.
+- `test/listPagination.db.test.js` checks [paginated lists](#lists-pagination-sorting-search-and-filters):
+  pages of 10/10/5 with no row twice, totals after filtering, sorting,
+  whole Kigali days on every date range, case-insensitive search by name or
+  SKU (`%` and `_` literal), category and active filters, that another
+  business's rows are never counted, and that the new indexes exist.
 
 **Never point them at your development database.** Many files load `.env`,
 and `.env` fills in any variable that is not set, so an unset or empty
@@ -1260,6 +1368,24 @@ timestamp and an IP; that the actor, action, entity, entity id, date and
 Kigali-day filters and paging work; that bad filters are 400; and that
 writing to or deleting from the log is 405. If every row's IP is the
 proxy's address, set `TRUST_PROXY` (see [Audit log](#audit-log-who-changed-what-and-when)).
+
+To check paginated lists (after the `list_filter_indexes` migration), with
+the same variables:
+
+```bash
+SMOKE_BASE_URL=https://your-staging-url \
+SMOKE_ADMIN_EMAIL=admin@example.com SMOKE_ADMIN_PASSWORD=... \
+npm run smoke:lists
+```
+
+It is **read-only** (nothing is created or changed), so it needs no
+`SMOKE_ALLOW_WRITES`. On every list it checks the `{ data, meta }` shape and
+the default page of 20, that page 2 is a different row than page 1, that
+`limit=100` works and `limit=101`, `page=0`, an unknown `sort` and a bad
+`order` are 400, that `asc` and `desc` really order the rows, that a
+one-day date range returns only that Kigali day, and that product search,
+category and active filters return only matching products. It prints how
+long each first page took.
 
 ## Code quality
 

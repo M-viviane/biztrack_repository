@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 const { idParams } = require("./common");
 
 const createCategorySchema = z.object({
@@ -13,13 +14,22 @@ const createCategorySchema = z.object({
 const updateCategorySchema = createCategorySchema.partial();
 
 // Ready to pass to validate()
+// Query of GET /api/category (active categories).
+const listCategoriesSchema = listQuery({
+  sortFields: ["id", "name", "created_at"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+});
+
 const categoryRequests = {
+  list: { query: listCategoriesSchema },
   create: { body: createCategorySchema },
   update: { params: idParams(), body: updateCategorySchema },
   byId: { params: idParams() },
 };
 
 module.exports = {
+  listCategoriesSchema,
   createCategorySchema,
   updateCategorySchema,
   categoryRequests,

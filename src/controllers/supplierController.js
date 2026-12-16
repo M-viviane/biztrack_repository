@@ -9,9 +9,8 @@ const createSupplier = async (req, res) => {
 };
 
 const getSuppliers = async (req, res) => {
-  const suppliers = await supplierService.getSuppliers();
-
-  res.status(200).json({ data: suppliers });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await supplierService.getSuppliers(req.query));
 };
 
 const getSupplierById = async (req, res) => {

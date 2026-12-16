@@ -29,6 +29,7 @@ require.cache[prismaPath] = {
     product: {
       create: (args) => createImpl(args),
       findMany: async () => [{ id: 1, name: "Soap", isActive: true }],
+      count: async () => 1,
       findUnique: async () => null,
     },
     category: {
@@ -133,12 +134,13 @@ test("AppError subclasses carry the right status and code", () => {
 });
 
 // ---- Success shape -------------------------------------------------------
-test("success responses are wrapped in { data }", async () => {
+test("success responses are wrapped in { data } (lists add meta)", async () => {
   const res = await request("GET", "/api/products", { role: "STAFF" });
 
   assert.equal(res.status, 200);
-  assert.deepEqual(Object.keys(res.body), ["data"]);
+  assert.deepEqual(Object.keys(res.body), ["data", "meta"]);
   assert.equal(res.body.data[0].name, "Soap");
+  assert.deepEqual(res.body.meta, { page: 1, limit: 20, total: 1 });
 });
 
 test("POST /api/products returns 201 with { data }", async () => {
