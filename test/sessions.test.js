@@ -58,7 +58,7 @@ const notFound = () =>
   Object.assign(new Error("Record not found"), { code: "P2025" });
 
 const fakeModels = {
-  users: {
+  user: {
     findUnique: async ({ where, select, include }) => {
       const row = users.find((u) => matches(u, where));
       return row ? shapeUser(row, { select, include }) : null;
@@ -69,6 +69,8 @@ const fakeModels = {
         isActive: true,
         tokenVersion: 0,
         mustChangePassword: false,
+        // set by the business-scope extension in the real client
+        businessId: 1,
         ...data,
       };
       users.push(row);
@@ -81,8 +83,8 @@ const fakeModels = {
       return shapeUser(row, { select });
     },
   },
-  roles: {
-    findFirst: async ({ where }) =>
+  role: {
+    findUnique: async ({ where }) =>
       Object.values(ROLES).find((r) => r.name === where.name) ?? null,
   },
   refreshToken: {
@@ -118,6 +120,11 @@ const fakeModels = {
       return { count: rows.length };
     },
   },
+  // Audit rows written by the user changes (test/auditLogs.test.js checks them).
+  auditLog: { create: async ({ data }) => data },
+  // SELECT id FROM "users" WHERE id = $1 FOR UPDATE (recordLocks.lockUser).
+  $queryRaw: async (_sql, id) =>
+    users.some((u) => u.id === id) ? [{ id }] : [],
 };
 
 const fakePrisma = {
@@ -162,6 +169,7 @@ beforeEach(async () => {
       role_id: 1,
       isActive: true,
       tokenVersion: 0,
+      businessId: 1,
     },
     {
       id: 2,
@@ -171,6 +179,7 @@ beforeEach(async () => {
       role_id: 3,
       isActive: true,
       tokenVersion: 0,
+      businessId: 1,
     },
   ];
   refreshTokens = [];
@@ -204,11 +213,12 @@ const sha256 = (value) =>
   crypto.createHash("sha256").update(value).digest("hex");
 
 // ---- Access token -------------------------------------------------------------
-test("login returns a 15-minute access token carrying only sub and tokenVersion", async () => {
+test("login returns a 15-minute access token carrying only sub, tokenVersion and businessId", async () => {
   const data = await login("staff@shop.com");
 
   const payload = jwt.verify(data.accessToken, TEST_SECRET);
   assert.deepEqual(Object.keys(payload).sort(), [
+    "businessId",
     "exp",
     "iat",
     "sub",
@@ -216,6 +226,7 @@ test("login returns a 15-minute access token carrying only sub and tokenVersion"
   ]);
   assert.equal(payload.sub, "2");
   assert.equal(payload.tokenVersion, 0);
+  assert.equal(payload.businessId, 1);
   assert.equal(payload.exp - payload.iat, 15 * 60);
   assert.equal(data.expiresIn, 900);
 
@@ -237,6 +248,16 @@ test("the role comes from the database, not from the token", async () => {
 test("old-style, expired, unsigned and wrongly signed tokens are refused", async () => {
   const tokens = {
     oldStyle: jwt.sign({ id: 1, role: "ADMIN" }, TEST_SECRET), // before this change
+    // correctly signed, but from before businesses: no businessId claim
+    noBusiness: jwt.sign({ sub: "1", tokenVersion: 0 }, TEST_SECRET, {
+      expiresIn: 900,
+    }),
+    // correctly signed, but naming a business the user does not belong to
+    otherBusiness: jwt.sign(
+      { sub: "1", tokenVersion: 0, businessId: 2 },
+      TEST_SECRET,
+      { expiresIn: 900 },
+    ),
     expired: jwt.sign({ sub: "1", tokenVersion: 0 }, TEST_SECRET, {
       expiresIn: -10,
     }),

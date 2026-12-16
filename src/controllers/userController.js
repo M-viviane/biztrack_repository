@@ -1,8 +1,10 @@
 const userService = require("../services/userService");
 const { NotFoundError } = require("../utils/AppError");
+const { actorFromRequest } = require("../services/auditService");
 
 // No try/catch: Express 5 sends thrown errors to the global error handler.
 // Every route here is ADMIN-only and its input is checked by Zod.
+// Changes are audited as the logged-in admin (actorFromRequest).
 
 // GET ALL USERS
 const getAllUsers = async (req, res) => {
@@ -24,7 +26,7 @@ const getUserById = async (req, res) => {
 
 // CREATE USER: returns the user and a one-time temporary password.
 const createUser = async (req, res) => {
-  const result = await userService.createUser(req.body);
+  const result = await userService.createUser(req.body, actorFromRequest(req));
 
   res.status(201).json({ data: result });
 };
@@ -34,7 +36,7 @@ const changeRole = async (req, res) => {
   const user = await userService.changeRole(
     req.params.id,
     req.body.role,
-    req.user.id,
+    actorFromRequest(req),
   );
 
   res.status(200).json({ data: user });
@@ -42,21 +44,30 @@ const changeRole = async (req, res) => {
 
 // DEACTIVATE USER: revokes all of the user's access immediately.
 const deactivateUser = async (req, res) => {
-  const user = await userService.deactivateUser(req.params.id, req.user.id);
+  const user = await userService.deactivateUser(
+    req.params.id,
+    actorFromRequest(req),
+  );
 
   res.status(200).json({ data: user });
 };
 
 // ACTIVATE USER: lets a deactivated user log in again.
 const activateUser = async (req, res) => {
-  const user = await userService.activateUser(req.params.id);
+  const user = await userService.activateUser(
+    req.params.id,
+    actorFromRequest(req),
+  );
 
   res.status(200).json({ data: user });
 };
 
 // FORCE PASSWORD RESET: returns a one-time temporary password.
 const resetPassword = async (req, res) => {
-  const result = await userService.resetPassword(req.params.id, req.user.id);
+  const result = await userService.resetPassword(
+    req.params.id,
+    actorFromRequest(req),
+  );
 
   res.status(200).json({ data: result });
 };

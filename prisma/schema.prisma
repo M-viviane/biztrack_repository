@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,138 +6,394 @@ datasource db {
   provider = "postgresql"
 }
 
-model categories {
-  id          Int       @id @default(autoincrement())
-  name        String?   @db.VarChar(255)
-  description String?   @db.VarChar(255)
-  created_at  DateTime? @db.Timestamptz(6)
-  isActive    Boolean   @default(true)
+// Naming (docs/adr/0002-consistent-constrained-schema.md):
+// - Models are PascalCase (prisma.category, prisma.purchaseItem, ...).
+// - Tables and columns are snake_case, mapped with @@map / @map.
+// - Field and relation names are what the API returns, so they are kept as
+//   they were (e.g. isActive, purchase_items) to avoid breaking clients.
+//
+// Rules the database enforces that Prisma cannot describe live in the
+// migrations as CHECK constraints (see 20261207120000_consistent_schema):
+// - line quantities > 0, inventory quantity >= 0, movement quantity > 0
+// - every money column >= 0 (expense amount > 0)
+// Money is DECIMAL(12,2) everywhere (docs/adr/0001-money-as-decimal.md).
+// Timestamps are TIMESTAMPTZ(6); created_at defaults to now().
+//
+// Businesses (docs/adr/0005-business-data-isolation.md, migration
+// 20261213100000_business_data_isolation):
+// - Every table that holds a business's data has businessId (business_id),
+//   indexed, RESTRICT to businesses. Only Role, RefreshToken (reached through
+//   its user) and Business itself are global.
+// - Every link between two business tables is a COMPOSITE foreign key
+//   (child_id, business_id) -> parent (id, business_id), so the database
+//   itself refuses a row of one business that points at another's.
+//   That is why the parents have @@unique([id, businessId]).
+// - The app never sets businessId itself: the Prisma extension in
+//   src/config/tenantExtension.js adds it to every query from the logged-in
+//   user's business.
 
-  product product[]
+model Business {
+  id         Int      @id @default(autoincrement())
+  name       String   @db.VarChar(255)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  categories         Category[]
+  products           Product[]
+  purchaseItems      PurchaseItem[]
+  purchases          Purchase[]
+  saleItems          SaleItem[]
+  sales              Sale[]
+  saleReturns        SaleReturn[]
+  saleReturnItems    SaleReturnItem[]
+  suppliers          Supplier[]
+  users              User[]
+  auditLogs          AuditLog[]
+  inventory          Inventory[]
+  inventoryMovements InventoryMovement[]
+  expenses           Expense[]
+
+  @@map("businesses")
 }
 
-model product {
-  id            Int     @id @default(autoincrement())
-  name          String? @db.VarChar(255)
-  sku           String  @unique(map: "sku") @db.VarChar(255)
-  category_id   Int?
-  cost_price    Int?
-  selling_price Int?
-  unit          String? @db.VarChar(255)
-  description   String?
-  isActive      Boolean @default(true)
+model Category {
+  id          Int      @id @default(autoincrement())
+  // Unique per business, across active AND retired categories.
+  name        String   @db.VarChar(255)
+  description String?  @db.VarChar(255)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  isActive    Boolean  @default(true) @map("is_active")
+  businessId  Int      @map("business_id")
 
-  categories         categories?         @relation(fields: [category_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "product_category_id_fkey")
-  purchase_items     purchase_items[]
-  sale_items         sale_items[]
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product[]
+
+  @@unique([businessId, name])
+  @@unique([id, businessId])
+  @@index([businessId])
+  @@map("categories")
+}
+
+model Product {
+  id            Int      @id @default(autoincrement())
+  name          String   @db.VarChar(255)
+  // Unique per business: two businesses can both use SKU "SAM001".
+  sku           String   @db.VarChar(255)
+  category_id   Int?
+  // null = price not set yet (a product without a selling price cannot be sold)
+  cost_price    Decimal? @db.Decimal(12, 2)
+  selling_price Decimal? @db.Decimal(12, 2)
+  unit          String?  @db.VarChar(255)
+  description   String?
+  isActive      Boolean  @default(true) @map("is_active")
+  businessId    Int      @map("business_id")
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  categories         Category?           @relation(fields: [category_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  purchase_items     PurchaseItem[]
+  sale_items         SaleItem[]
+  sale_return_items  SaleReturnItem[]
   inventory          Inventory?
   inventoryMovements InventoryMovement[]
+
+  @@unique([businessId, sku])
+  @@unique([id, businessId])
+  @@index([businessId])
+  @@map("product")
 }
 
-model purchase_items {
+model PurchaseItem {
+  id          Int     @id @default(autoincrement())
+  purchase_id Int
+  product_id  Int
+  quantity    Int
+  unit_cost   Decimal @db.Decimal(12, 2)
+  total_cost  Decimal @db.Decimal(12, 2)
+  businessId  Int     @map("business_id")
+
+  business  Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchases Purchase @relation(fields: [purchase_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  product   Product  @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([purchase_id])
+  @@index([product_id])
+  @@index([businessId])
+  @@map("purchase_items")
+}
+
+model Purchase {
+  id            Int      @id @default(autoincrement())
+  total_amount  Decimal  @db.Decimal(12, 2)
+  purchase_date DateTime @default(now()) @db.Timestamptz(6)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  // Required for every new purchase (the API always sets both). Nullable
+  // only because some purchases recorded before attribution have neither.
+  supplier_id   Int?
+  user_id       Int?
+
+  // Purchases are never deleted. A mistake is voided: the row stays, its
+  // stock is taken back out with OUT movements, and these record who, when
+  // and why. A database CHECK keeps the four fields consistent
+  // (migration 20261208140000_void_and_partial_returns).
+  status      RecordStatus @default(COMPLETED)
+  voided_by   Int?
+  voided_at   DateTime?    @db.Timestamptz(6)
+  void_reason String?      @db.VarChar(500)
+  businessId  Int          @map("business_id")
+
+  business  Business  @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  suppliers Supplier? @relation(fields: [supplier_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  users     User?     @relation("PurchaseRecordedBy", fields: [user_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  voidedBy  User?     @relation("PurchaseVoidedBy", fields: [voided_by, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+
+  purchase_items PurchaseItem[]
+
+  @@unique([id, businessId])
+  @@index([supplier_id])
+  @@index([user_id])
+  @@index([status])
+  @@index([businessId, status])
+  @@map("purchases")
+}
+
+// Status of a sale or purchase. Nothing is deleted: a wrong record is
+// VOIDED and its stock is reversed.
+enum RecordStatus {
+  COMPLETED
+  VOIDED
+}
+
+// Global: ADMIN, MANAGER and STAFF mean the same in every business. An ADMIN
+// of one business is an ADMIN only inside it, because every query is scoped
+// to the user's business.
+model Role {
   id          Int      @id @default(autoincrement())
-  purchase_id Int?
-  product_id  Int?
-  quantity    Int?
-  unit_cost   Decimal? @db.Decimal(255, 0)
-  total_cost  Decimal? @db.Decimal(255, 0)
+  name        String   @unique @db.VarChar(255)
+  description String?  @db.VarChar(255)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
 
-  purchases purchases? @relation(fields: [purchase_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_item_purchase_id_fkey")
-  product   product?   @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Never read users through a role: that would cross businesses
+  // (test/tenantSchema.test.js checks the code does not).
+  users User[]
 
-  @@index([purchase_id], map: "fki_purchase_item_purchase_id_fkey")
-  @@index([product_id], map: "fki_purchase_items_product_id_fkey")
+  @@map("roles")
 }
 
-model purchases {
-  id             Int       @id @default(autoincrement())
-  total_amount   Int?      @map("total amount")
-  purchase_datee DateTime? @map("purchase datee") @db.Timestamptz(6)
-  created_at     DateTime? @db.Timestamptz(6)
-  supplier_id    Int
-  user_id        Int
+model SaleItem {
+  id                Int      @id @default(autoincrement())
+  sale_id           Int
+  product_id        Int
+  quantity          Int
+  unit_price        Decimal  @db.Decimal(12, 2)
+  total_price       Decimal  @db.Decimal(12, 2)
+  // The product's cost_price at checkout, so profit stays right after the
+  // cost changes. null = not known (sales recorded before this column, or a
+  // product with no cost set). Migration 20261208120000_sale_items_unit_cost.
+  unit_cost         Decimal? @db.Decimal(12, 2)
+  // How many of this line have come back through partial returns.
+  // A database CHECK keeps it between 0 and quantity.
+  returned_quantity Int      @default(0)
+  businessId        Int      @map("business_id")
 
-  // Required relations: every purchase must have a supplier and a user.
-  suppliers suppliers @relation(fields: [supplier_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "purchase_supplier_id_fkey")
-  users     users     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "purchase_user_id_fkey")
+  business          Business         @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product           Product          @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  sales             Sale             @relation(fields: [sale_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  sale_return_items SaleReturnItem[]
 
-  purchase_items purchase_items[]
-
-  @@index([supplier_id], map: "fki_supplier_id")
-  @@index([user_id], map: "fki_user_id")
-  @@index([id], map: "fki_purchase_id")
+  @@unique([id, businessId])
+  @@index([product_id])
+  @@index([sale_id])
+  @@index([businessId])
+  @@map("sale_items")
 }
 
-model roles {
-  id          Int       @id @default(autoincrement())
-  name        String?   @db.VarChar(255)
-  description String?   @db.VarChar(255)
-  created_at  DateTime? @db.Timestamptz(6)
-
-  users users[]
-}
-
-model sale_items {
-  id          Int      @id @default(autoincrement())
-  sale_id     Int?
-  product_id  Int?
-  quantity    Int?
-  unit_price  Decimal? @db.Decimal(255, 0)
-  total_price Decimal? @db.Decimal(255, 0)
-
-  product product? @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  sales   sales?   @relation(fields: [sale_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@index([product_id], map: "fki_sale_items_product_id_fkey")
-  @@index([sale_id], map: "fki_sale_items_sale_id_fkey")
-}
-
-model sales {
-  id           Int       @id @default(autoincrement())
+model Sale {
+  id           Int      @id @default(autoincrement())
+  // Always set for new sales; null only on sales recorded before attribution.
   user_id      Int?
-  total_amount Decimal?  @db.Decimal(255, 0)
-  sale_date    DateTime? @db.Timestamptz(6)
-  created_at   DateTime? @db.Timestamptz(6)
+  total_amount Decimal  @db.Decimal(12, 2)
+  sale_date    DateTime @default(now()) @db.Timestamptz(6)
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
 
-  sale_items sale_items[]
-  users      users? @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Sales are never deleted. A wrong sale is voided: the row stays, its
+  // stock is put back with IN movements, and these record who, when and
+  // why. A database CHECK keeps the four fields consistent.
+  status      RecordStatus @default(COMPLETED)
+  voided_by   Int?
+  voided_at   DateTime?    @db.Timestamptz(6)
+  void_reason String?      @db.VarChar(500)
+  businessId  Int          @map("business_id")
 
-  @@index([user_id], map: "fki_u")
+  business     Business     @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sale_items   SaleItem[]
+  sale_returns SaleReturn[]
+  users        User?        @relation("SaleSeller", fields: [user_id, businessId], references: [id, businessId], onDelete: NoAction, onUpdate: NoAction)
+  voidedBy     User?        @relation("SaleVoidedBy", fields: [voided_by, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([id, businessId])
+  @@index([user_id])
+  @@index([status])
+  @@index([businessId, status])
+  @@map("sales")
 }
 
-model suppliers {
-  id         Int     @id @default(autoincrement())
-  name       String? @db.VarChar(255)
-  phone      String? @db.VarChar(255)
-  email      String? @db.VarChar(255)
-  address    String? @db.VarChar(255)
-  created_at String? @db.VarChar
+// A partial return: some units of some lines of a sale come back. The sale
+// stays COMPLETED; revenue is reduced by total_amount, cost of goods sold by
+// the returned units' saved unit_cost, and the units go back into stock
+// with IN movements.
+model SaleReturn {
+  id           Int      @id @default(autoincrement())
+  sale_id      Int
+  user_id      Int
+  reason       String   @db.VarChar(500)
+  total_amount Decimal  @db.Decimal(12, 2)
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  businessId   Int      @map("business_id")
 
-  purchases purchases[]
+  business          Business         @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sales             Sale             @relation(fields: [sale_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  users             User             @relation("SaleReturnRecordedBy", fields: [user_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  sale_return_items SaleReturnItem[]
+
+  @@unique([id, businessId])
+  @@index([sale_id])
+  @@index([user_id])
+  @@index([businessId])
+  @@map("sale_returns")
 }
 
-model users {
-  id         Int       @id @default(autoincrement())
-  name       String?
-  email      String    @unique
-  password   String?
-  role_id    Int?
-  created_at DateTime? @default(now())
-  updated_at DateTime? @updatedAt
+model SaleReturnItem {
+  id           Int     @id @default(autoincrement())
+  return_id    Int
+  sale_item_id Int
+  product_id   Int
+  // > 0 (CHECK). Never more than is left on the sale line (checked under a
+  // row lock, and by sale_items_returned_quantity_check).
+  quantity     Int
+  // The price the line was sold at, never a price from the client.
+  unit_price   Decimal @db.Decimal(12, 2)
+  total_price  Decimal @db.Decimal(12, 2)
+  businessId   Int     @map("business_id")
+
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sale_returns SaleReturn @relation(fields: [return_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  sale_items   SaleItem   @relation(fields: [sale_item_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  product      Product    @relation(fields: [product_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([return_id])
+  @@index([sale_item_id])
+  @@index([product_id])
+  @@index([businessId])
+  @@map("sale_return_items")
+}
+
+model Supplier {
+  id         Int      @id @default(autoincrement())
+  name       String   @db.VarChar(255)
+  phone      String?  @db.VarChar(255)
+  email      String?  @db.VarChar(255)
+  address    String?  @db.VarChar(255)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  businessId Int      @map("business_id")
+
+  business  Business   @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchases Purchase[]
+
+  @@unique([id, businessId])
+  @@index([businessId])
+  @@map("suppliers")
+}
+
+model User {
+  id                 Int      @id @default(autoincrement())
+  name               String   @db.VarChar(255)
+  // Unique across ALL businesses: one email = one account = one business,
+  // so login stays email + password (ADR 0005).
+  email              String   @unique @db.VarChar(255)
+  password           String?  @db.VarChar(255)
+  role_id            Int?
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   // false = the person left: every login, refresh and request is refused.
-  isActive     Boolean @default(true)
+  isActive           Boolean  @default(true) @map("is_active")
   // Part of every access token. Raising it makes all of this user's
   // access tokens invalid at once (used when an admin deactivates them).
-  tokenVersion Int     @default(0)
+  tokenVersion       Int      @default(0) @map("token_version")
   // true = the password was set by an admin (new account or forced reset).
   // Until the user picks their own, they can only change their password.
-  mustChangePassword Boolean @default(false)
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  // The business this user works for. Every access token carries it, and
+  // every query of their requests is scoped to it.
+  businessId         Int      @map("business_id")
 
-  roles              roles?              @relation(fields: [role_id], references: [id])
-  purchases          purchases[]
-  sales              sales[]
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  roles              Role?               @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  purchases          Purchase[]          @relation("PurchaseRecordedBy")
+  sales              Sale[]              @relation("SaleSeller")
+  voidedPurchases    Purchase[]          @relation("PurchaseVoidedBy")
+  voidedSales        Sale[]              @relation("SaleVoidedBy")
+  saleReturns        SaleReturn[]        @relation("SaleReturnRecordedBy")
   inventoryMovements InventoryMovement[]
   refreshTokens      RefreshToken[]
+  auditLogs          AuditLog[]          @relation("AuditActor")
+
+  @@unique([id, businessId])
+  @@index([businessId])
+  @@map("users")
+}
+
+// Who changed what, and when (migration 20261212100000_audit_logs).
+// One row per business action (create, update, void, delete of products,
+// users, sales, returns, purchases, expenses and stock adjustments),
+// written in the SAME transaction as the change, so a change is never
+// saved without its record.
+//
+// Rows are evidence: the API can only read them (ADMIN), and a database
+// trigger refuses UPDATE, DELETE and TRUNCATE on the table. actor_id is
+// RESTRICT, so a user with history cannot be deleted (users are only
+// ever deactivated). before is null for CREATE, after is null for DELETE.
+// Neither ever holds a password, hash or token (src/services/auditService.js).
+// An ADMIN sees only their own business's rows.
+model AuditLog {
+  id         Int         @id @default(autoincrement())
+  // The logged-in user who did it (never a value from the request body).
+  actor_id   Int
+  action     AuditAction
+  entity     AuditEntity
+  // Points to a row of `entity` (no foreign key: it can be any table).
+  entity_id  Int
+  before     Json?
+  after      Json?
+  // The client IP as Express sees it (trust proxy), null when unknown.
+  ip         String?     @db.VarChar(45)
+  timestamp  DateTime    @default(now()) @db.Timestamptz(6)
+  businessId Int         @map("business_id")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor    User     @relation("AuditActor", fields: [actor_id, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([timestamp])
+  @@index([actor_id, timestamp])
+  @@index([entity, entity_id, timestamp])
+  @@index([action, timestamp])
+  @@index([businessId, timestamp])
+  @@map("audit_logs")
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  VOID
+  DELETE
+}
+
+enum AuditEntity {
+  PRODUCT
+  USER
+  SALE
+  SALE_RETURN
+  PURCHASE
+  EXPENSE
+  INVENTORY
 }
 
 // One row per refresh token. Only a SHA-256 hash of the token is stored,
@@ -146,16 +401,18 @@ model users {
 // All tokens from one login share a familyId. Using a token revokes it and
 // issues a new one in the same family. If a revoked token is used again
 // (stolen and replayed), the whole family is revoked.
+// Global (no business_id): a token belongs to one user, and the business in
+// a refreshed access token always comes from that user's row (ADR 0005).
 model RefreshToken {
   id        Int       @id @default(autoincrement())
-  userId    Int
-  tokenHash String    @unique @db.VarChar(64)
-  familyId  String    @db.Uuid
-  expiresAt DateTime  @db.Timestamptz(6)
-  revokedAt DateTime? @db.Timestamptz(6)
-  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(64)
+  familyId  String    @map("family_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  user users @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([userId])
   @@index([familyId])
@@ -163,13 +420,26 @@ model RefreshToken {
 }
 
 model Inventory {
-  id        Int      @id @default(autoincrement())
-  productId Int      @unique
-  quantity  Int      @default(0)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @default(now()) @db.Timestamptz(6)
+  id         Int      @id @default(autoincrement())
+  productId  Int      @unique @map("product_id")
+  // Never below 0: the database has CHECK (quantity >= 0)
+  // (inventory_quantity_check from the consistent_schema migration; the
+  // inventory_quantity_not_negative migration adds the same rule only where
+  // it is missing. Prisma cannot describe CHECKs). Take stock only through
+  // src/services/stockService.js (atomic decrement).
+  quantity   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  businessId Int      @map("business_id")
 
-  product product @relation(fields: [productId], references: [id])
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product  @relation(fields: [productId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+
+  // productId is already unique on its own; Prisma needs this pair unique
+  // too for the one-to-one composite link to the product.
+  @@unique([productId, businessId])
+  @@index([businessId])
+  @@map("inventory")
 }
 
 enum InventoryMovementType {
@@ -178,23 +448,27 @@ enum InventoryMovementType {
 }
 
 model InventoryMovement {
-  id        Int                    @id @default(autoincrement())
-  productId Int
-  quantity  Int
-  type      InventoryMovementType
-  reference String?
-  createdAt DateTime               @default(now())
+  id         Int                   @id @default(autoincrement())
+  productId  Int                   @map("product_id")
+  // Always > 0; type says the direction (CHECK constraint).
+  quantity   Int
+  type       InventoryMovementType
+  reference  String?
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   // Who moved the stock (the logged-in user). Null only for movements
   // recorded before this column existed. Restrict: a user with stock
   // history cannot be deleted, so the record stays accountable.
-  userId    Int?
+  userId     Int?                  @map("user_id")
+  businessId Int                   @map("business_id")
 
-  product product @relation(fields: [productId], references: [id])
-  user    users?  @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product  Product  @relation(fields: [productId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
+  user     User?    @relation(fields: [userId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([productId])
   @@index([type])
   @@index([userId])
+  @@index([businessId])
   @@map("inventory_movements")
 }
 
@@ -203,9 +477,14 @@ model Expense {
   title       String
   category    String   @default("OTHER") @db.VarChar(50)
   description String?
-  amount      Decimal  @db.Decimal
-  expenseDate DateTime @default(now()) @db.Timestamptz(6)
-  createdAt   DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime @default(now()) @db.Timestamptz(6)
-}
+  amount      Decimal  @db.Decimal(12, 2)
+  expenseDate DateTime @default(now()) @map("expense_date") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  businessId  Int      @map("business_id")
 
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([businessId])
+  @@map("expenses")
+}

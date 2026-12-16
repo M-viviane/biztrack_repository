@@ -22,7 +22,7 @@ require.cache[prismaPath] = {
   filename: prismaPath,
   loaded: true,
   exports: {
-    users: { findUnique: async () => null },
+    user: { findUnique: async () => null },
     product: { findMany: async () => [] },
   },
 };

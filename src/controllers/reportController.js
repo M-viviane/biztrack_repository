@@ -22,22 +22,36 @@ const getExpenseSummary = async (req, res) => {
 
 // REVENUE
 const getRevenue = async (req, res) => {
-  const { revenue } = await reportService.getRevenue();
+  const { revenue, grossSales, returns } = await reportService.getRevenue();
 
   res.status(200).json({
-    data: { revenue },
+    data: { revenue, grossSales, returns },
   });
 };
 
 // PROFIT
 const getProfit = async (req, res) => {
-  const { revenue, totalExpenses, profit } = await reportService.getProfit();
+  const {
+    revenue,
+    grossSales,
+    returns,
+    totalExpenses,
+    profit,
+    costOfGoodsSold,
+    grossProfit,
+    salesLinesWithoutCost,
+  } = await reportService.getProfit();
 
   res.status(200).json({
     data: {
       revenue,
+      grossSales,
+      returns,
       totalExpenses,
       profit,
+      costOfGoodsSold,
+      grossProfit,
+      salesLinesWithoutCost,
     },
   });
 };

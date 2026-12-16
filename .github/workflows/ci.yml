@@ -1,7 +1,13 @@
 # Runs lint and the tests on every pull request and on pushes to
 # develop and main. A pull request should only be merged when this is green.
 #
-# The tests use a fake database, so no PostgreSQL or .env is needed here.
+# lint-and-test: the unit tests use a fake database, so no PostgreSQL or
+# .env is needed there.
+# fresh-database: builds a brand-new PostgreSQL database the way a new
+# developer does (npm ci, npm run db:migrate, npm run db:seed), seeds it a
+# second time to prove nothing is duplicated, and runs the tests against it.
+# It uses a throwaway PostgreSQL container with CI-only credentials; it never
+# connects to a developer, staging or production database.
 
 name: CI
 
@@ -48,4 +54,86 @@ jobs:
         run: npm run lint
 
       - name: Run tests
+        run: npm test
+
+  fresh-database:
+    name: Fresh database setup (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24"]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # A throwaway container that lives only for this job.
+          POSTGRES_USER: biztrack_ci
+          POSTGRES_PASSWORD: biztrack_ci_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U biztrack_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The database does not exist yet: `prisma migrate deploy` creates it,
+      # as on a new developer's machine. Its name must end with _test for
+      # test/seed.db.test.js to run.
+      DATABASE_URL: postgresql://biztrack_ci:biztrack_ci_only@localhost:5432/biztrack_test
+      SEED_TEST_DATABASE_URL: postgresql://biztrack_ci:biztrack_ci_only@localhost:5432/biztrack_test
+      NODE_ENV: test
+      SEED_ADMIN_EMAIL: ci-admin@biztrack-ci.example
+      SEED_ADMIN_NAME: CI Owner
+      SEED_DEMO_DATA: "true"
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Make a one-time admin password (hidden in the logs)
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "SEED_ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (no DATABASE_URL needed for this step)
+        run: env -u DATABASE_URL npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Create the database, apply every migration, generate Prisma Client
+        run: npm run db:migrate
+
+      - name: Check Prisma Client was generated
+        run: test -f node_modules/.prisma/client/default.js
+
+      - name: Seed
+        run: npm run db:seed
+
+      - name: Check the seed (roles, one admin, demo data, no audit rows)
+        run: npm run --silent db:check-seed -- --expect-admin --expect-demo --expect-no-audit > seed-first.json
+
+      - name: Seed a second time
+        run: npm run db:seed
+
+      - name: Check the second seed created nothing
+        run: |
+          npm run --silent db:check-seed -- --expect-admin --expect-demo --expect-no-audit > seed-second.json
+          diff -u seed-first.json seed-second.json
+
+      - name: Run all tests, including the PostgreSQL seed tests
         run: npm test

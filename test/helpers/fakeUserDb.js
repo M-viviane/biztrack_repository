@@ -2,6 +2,9 @@
 // refresh_tokens tables, behaving like Prisma for the calls the auth and
 // user code makes (where, select, include, { increment }, P2002, P2025).
 
+const { getTenantScope } = require("../../src/config/tenantContext");
+const { TEST_BUSINESS_ID } = require("./session");
+
 const ROLES = [
   { id: 1, name: "ADMIN" },
   { id: 2, name: "MANAGER" },
@@ -28,6 +31,7 @@ const createFakeUserDb = () => {
     users: [],
     refreshTokens: [],
     roles: ROLES.map((r) => ({ ...r })),
+    auditLogs: [],
   };
 
   const roleOf = (row) => state.roles.find((r) => r.id === row.role_id) ?? null;
@@ -50,7 +54,7 @@ const createFakeUserDb = () => {
   };
 
   const models = {
-    users: {
+    user: {
       findUnique: async ({ where, select, include }) => {
         const row = state.users.find((u) => matches(u, where));
         return row ? shapeUser(row, { select, include }) : null;
@@ -63,11 +67,14 @@ const createFakeUserDb = () => {
             target: ["email"],
           });
         }
+        // The real client's business-scope extension sets businessId from
+        // the request; this fake stands in for client + extension.
         const row = {
           id: state.users.length + 1,
           isActive: true,
           tokenVersion: 0,
           mustChangePassword: false,
+          businessId: getTenantScope()?.businessId ?? TEST_BUSINESS_ID,
           ...data,
         };
         state.users.push(row);
@@ -80,8 +87,8 @@ const createFakeUserDb = () => {
         return shapeUser(row, { select });
       },
     },
-    roles: {
-      findFirst: async ({ where }) =>
+    role: {
+      findUnique: async ({ where }) =>
         state.roles.find((r) => matches(r, where)) ?? null,
     },
     refreshToken: {
@@ -113,6 +120,17 @@ const createFakeUserDb = () => {
         return { count: rows.length };
       },
     },
+    // Audit rows written by the user changes (one per change).
+    auditLog: {
+      create: async ({ data }) => {
+        const row = { id: state.auditLogs.length + 1, ...data };
+        state.auditLogs.push(row);
+        return row;
+      },
+    },
+    // SELECT id FROM "users" WHERE id = $1 FOR UPDATE (recordLocks.lockUser).
+    $queryRaw: async (_sql, id) =>
+      state.users.some((u) => u.id === id) ? [{ id }] : [],
   };
 
   const prisma = { ...models, $transaction: async (fn) => fn(models) };

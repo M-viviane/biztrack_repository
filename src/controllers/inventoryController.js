@@ -14,6 +14,8 @@ const stockIn = async (req, res) => {
     quantity,
     reference,
     userId,
+    // For the audit log (req.ip follows the app's trust proxy setting).
+    ip: req.ip,
   });
 
   res.status(201).json({
@@ -32,6 +34,8 @@ const stockOut = async (req, res) => {
     quantity,
     reference,
     userId,
+    // For the audit log (req.ip follows the app's trust proxy setting).
+    ip: req.ip,
   });
 
   res.status(200).json({ data: result });

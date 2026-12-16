@@ -3,7 +3,9 @@
 //
 // These tests use a fake Prisma client so they never touch a real database.
 
-const { test, beforeEach } = require("node:test");
+const { beforeEach } = require("node:test");
+// Each test runs inside business 1, like a logged-in request.
+const test = require("./helpers/businessTest");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -13,6 +15,8 @@ let calls;
 let categories;
 
 const fakeProductModel = {
+  // Like Prisma's findMany({ where: { id: { in: [...] } } }) (used by sales).
+  findMany: async ({ where }) => products.filter((p) => where.id.in.includes(p.id)),
   // Like the real database: every condition in `where` must match
   // (e.g. id AND isActive).
   findUnique: async ({ where }) =>
@@ -83,6 +87,11 @@ const fakeInventoryModel = {
     calls.push({ method: "inventory.update", where });
     return { productId: where.productId, quantity: 9 };
   },
+  // Stock is taken with one conditional updateMany (stockService); 10 in stock.
+  updateMany: async ({ where }) => {
+    calls.push({ method: "inventory.updateMany", where });
+    return { count: where.quantity.gte <= 10 ? 1 : 0 };
+  },
   upsert: async ({ where }) => {
     calls.push({ method: "inventory.upsert", where });
     return { productId: where.productId, quantity: 11 };
@@ -93,13 +102,28 @@ const fakeMovementModel = {
   create: async ({ data }) => data,
 };
 
+// Audit rows written by the services (one per change), kept apart from
+// `calls` so the existing "ONE write" checks still count business writes.
+let auditRows = [];
+const fakeAuditLogModel = {
+  create: async ({ data }) => {
+    auditRows.push(data);
+    return { id: auditRows.length, ...data };
+  },
+};
+
 const fakeModels = {
   product: fakeProductModel,
-  categories: fakeCategoryModel,
+  category: fakeCategoryModel,
   inventory: fakeInventoryModel,
   inventoryMovement: fakeMovementModel,
-  sales: fakeSalesModel,
-  sale_items: fakeSaleItemsModel,
+  sale: fakeSalesModel,
+  saleItem: fakeSaleItemsModel,
+  auditLog: fakeAuditLogModel,
+  // SELECT ... FOR UPDATE on a product row (recordLocks.lockProduct):
+  // one row if the product exists, none otherwise.
+  $queryRaw: async (_sql, id) =>
+    products.some((p) => p.id === id) ? [{ id }] : [],
 };
 
 const fakePrisma = {
@@ -107,6 +131,9 @@ const fakePrisma = {
   // Sales, purchases and stock-out run inside a transaction; give them the same fakes.
   $transaction: async (fn) => fn(fakeModels),
 };
+
+// Changes are audited as the logged-in user; these tests act as user 9.
+const ACTOR = { id: 9, ip: "203.0.113.7" };
 
 // Put the fake in Node's module cache before any service loads the real one.
 const prismaPath = path.join(__dirname, "..", "src", "config", "prisma.js");
@@ -124,10 +151,15 @@ const purchaseService = require("../src/services/purchaseService");
 const inventoryService = require("../src/services/inventoryService");
 const saleController = require("../src/controllers/saleController");
 const { errorHandler } = require("../src/middleware/errorHandler");
+// Prices are exact Decimals; compare them as "500.00" strings.
+const { formatMoney } = require("../src/utils/money");
 
 // Express 5 sends errors thrown by async handlers to the error handler.
 // Do the same here, since these tests call controllers directly.
+// authMiddleware is skipped, so stand in for it: a logged-in user (id only,
+// no role, unless the test gives one).
 const callController = async (handler, req, res) => {
+  req.user = req.user ?? { id: ACTOR.id };
   try {
     await handler(req, res, () => {});
   } catch (error) {
@@ -144,6 +176,7 @@ const runProductRoute = async (method, routePath, req) => {
   );
   const handlers = layer.route.stack.slice(2).map((l) => l.handle);
   const res = fakeRes();
+  req.user = req.user ?? { id: ACTOR.id }; // stands in for authMiddleware
 
   for (const handler of handlers) {
     let passedOn = false;
@@ -195,6 +228,7 @@ beforeEach(() => {
     { id: 2, name: "Retired soap", isActive: false, selling_price: 500 },
   ];
   calls = [];
+  auditRows = [];
   categories = [
     { id: 3, name: "Soaps", isActive: true },
     { id: 4, name: "Gels", isActive: true },
@@ -249,7 +283,7 @@ test("DELETE returns 400 for an id that is not a number", async () => {
 });
 
 test("service returns null for an unknown id", async () => {
-  assert.equal(await productService.deleteProduct(999), null);
+  assert.equal(await productService.deleteProduct(999, ACTOR), null);
 });
 
 // ---- Criterion 3: inactive products are blocked -------------------------
@@ -412,7 +446,7 @@ test("restore route is PATCH /:id/restore and is protected", () => {
 
 // ---- Review fix 1: no race between "check retired" and "update" ---------
 test("PUT updates with ONE conditional write (id AND isActive: true)", async () => {
-  await productService.updateProduct(1, { name: "Safer soap" });
+  await productService.updateProduct(1, { name: "Safer soap" }, ACTOR);
 
   assert.deepEqual(calls, [
     {
@@ -433,7 +467,7 @@ test("PUT is refused (409) even if a DELETE lands after an earlier read", async 
 
   try {
     await assert.rejects(
-      productService.updateProduct(1, { name: "Too late" }),
+      productService.updateProduct(1, { name: "Too late" }, ACTOR),
       (error) => error.statusCode === 409,
     );
   } finally {
@@ -472,10 +506,10 @@ test("PUT accepts a price of 0 and stores 0, not null", async () => {
   const product = await productService.updateProduct(1, {
     selling_price: 0,
     cost_price: "0",
-  });
+  }, ACTOR);
 
-  assert.equal(product.selling_price, 0);
-  assert.equal(product.cost_price, 0);
+  assert.equal(formatMoney(product.selling_price), "0.00");
+  assert.equal(formatMoney(product.cost_price), "0.00");
 });
 
 // ---- Zero prices on create (0 is falsy, but it is a real price) ----------
@@ -486,13 +520,16 @@ test("createProduct stores a price of 0 as 0, not null", async () => {
     category_id: 3,
     cost_price: 0,
     selling_price: "0", // sent as text
-  });
+  }, ACTOR);
 
-  assert.equal(product.cost_price, 0);
-  assert.equal(product.selling_price, 0);
+  assert.equal(formatMoney(product.cost_price), "0.00");
+  assert.equal(formatMoney(product.selling_price), "0.00");
   assert.deepEqual(
-    { cost: calls[0].data.cost_price, sell: calls[0].data.selling_price },
-    { cost: 0, sell: 0 },
+    {
+      cost: formatMoney(calls[0].data.cost_price),
+      sell: formatMoney(calls[0].data.selling_price),
+    },
+    { cost: "0.00", sell: "0.00" },
   );
 });
 
@@ -500,13 +537,13 @@ test("createProduct still stores a missing price as null", async () => {
   const product = await productService.createProduct({
     name: "No price yet",
     sku: "NOPRICE-1",
-  });
+  }, ACTOR);
 
   assert.equal(product.cost_price, null);
   assert.equal(product.selling_price, null);
 });
 
-test("POST /api/products with zero prices returns them as 0", async () => {
+test("POST /api/products with zero prices keeps them as 0.00", async () => {
   const res = await runProductRoute("post", "/", {
     body: {
       name: "Free sample",
@@ -518,8 +555,8 @@ test("POST /api/products with zero prices returns them as 0", async () => {
   });
 
   assert.equal(res.statusCode, 201);
-  assert.equal(res.body.data.cost_price, 0);
-  assert.equal(res.body.data.selling_price, 0);
+  assert.equal(formatMoney(res.body.data.cost_price), "0.00");
+  assert.equal(formatMoney(res.body.data.selling_price), "0.00");
 });
 
 test("a product created with selling price 0 can be sold (it is not 'unset')", async () => {
@@ -529,36 +566,36 @@ test("a product created with selling price 0 can be sold (it is not 'unset')", a
     category_id: 3,
     cost_price: 0,
     selling_price: 0,
-  });
+  }, ACTOR);
 
   const sale = await saleService.createSale({
     userId: 5,
     items: [{ productId: product.id, quantity: 2 }],
   });
 
-  assert.equal(sale.total_amount, 0);
+  assert.equal(formatMoney(sale.total_amount), "0.00");
 });
 
 test("PUT converts number fields sent as text", async () => {
   const product = await productService.updateProduct(1, {
     selling_price: "750",
     category_id: "4",
-  });
+  }, ACTOR);
 
-  assert.equal(product.selling_price, 750);
+  assert.equal(formatMoney(product.selling_price), "750.00");
   assert.equal(product.category_id, 4);
   assert.equal(product.cost_price, 300); // not sent, so unchanged
 });
 
 test("PUT can still clear a field when null is sent on purpose", async () => {
-  const product = await productService.updateProduct(1, { category_id: null });
+  const product = await productService.updateProduct(1, { category_id: null }, ACTOR);
 
   assert.equal(product.category_id, null);
   assert.equal(product.selling_price, 500);
 });
 
 test("PUT with an empty body changes nothing and returns the product", async () => {
-  const product = await productService.updateProduct(1, {});
+  const product = await productService.updateProduct(1, {}, ACTOR);
 
   assert.equal(product.name, "Active soap");
   assert.equal(calls.length, 0);
@@ -566,19 +603,19 @@ test("PUT with an empty body changes nothing and returns the product", async () 
 
 test("PUT with an empty body on a retired product still returns 409", async () => {
   await assert.rejects(
-    productService.updateProduct(2, {}),
+    productService.updateProduct(2, {}, ACTOR),
     (error) => error.statusCode === 409,
   );
 });
 
 test("a renamed product can still be sold (its price was kept)", async () => {
-  await productService.updateProduct(1, { name: "Renamed soap" });
+  await productService.updateProduct(1, { name: "Renamed soap" }, ACTOR);
   const sale = await saleService.createSale({
     userId: 5,
     items: [{ productId: 1, quantity: 1 }],
   });
 
-  assert.equal(sale.total_amount, 500);
+  assert.equal(formatMoney(sale.total_amount), "500.00");
 });
 
 // ---- Review fix 3: the seller comes from the login, not the body --------

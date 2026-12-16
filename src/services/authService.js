@@ -1,6 +1,7 @@
 const bcrypt = require("bcrypt");
 
 const prisma = require("../config/prisma");
+const { runAsSystem } = require("../config/tenantContext");
 const { AppError, UnauthorizedError } = require("../utils/AppError");
 const { BCRYPT_COST, hashPassword } = require("../utils/password");
 const sessionService = require("./sessionService");
@@ -31,15 +32,23 @@ const toPublicUser = ({
 // LOGIN USER
 // ===============================
 
+// Login is the one place a user is found before their business is known:
+// emails are unique across all businesses, so the lookup (and the hash
+// upgrade below) run in system mode, and the token then carries the
+// user's own businessId.
+const LOGIN_REASON = "auth: log in by email";
+
 const loginUser = async ({ email, password }) => {
-  const user = await prisma.users.findUnique({
-    where: {
-      email: normalizeEmail(email),
-    },
-    include: {
-      roles: true,
-    },
-  });
+  const user = await runAsSystem(LOGIN_REASON, () =>
+    prisma.user.findUnique({
+      where: {
+        email: normalizeEmail(email),
+      },
+      include: {
+        roles: true,
+      },
+    }),
+  );
 
   // Same work and same message whether the email or the password is wrong.
   const passwordMatch = await bcrypt.compare(
@@ -58,10 +67,13 @@ const loginUser = async ({ email, password }) => {
 
   // Upgrade an old, weaker hash now that we know the password.
   if (bcrypt.getRounds(user.password) < BCRYPT_COST) {
-    await prisma.users.update({
-      where: { id: user.id },
-      data: { password: await hashPassword(password) },
-    });
+    const newHash = await hashPassword(password);
+    await runAsSystem(LOGIN_REASON, () =>
+      prisma.user.update({
+        where: { id: user.id, businessId: user.businessId },
+        data: { password: newHash },
+      }),
+    );
   }
 
   const tokens = await sessionService.startSession(user);
@@ -81,7 +93,7 @@ const loginUser = async ({ email, password }) => {
 // Every other session of this user is ended (tokenVersion + 1, refresh
 // tokens revoked); this device gets a fresh pair of tokens.
 const changePassword = async ({ userId, currentPassword, newPassword }) => {
-  const user = await prisma.users.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findUnique({ where: { id: userId } });
 
   if (
     !user ||
@@ -97,7 +109,7 @@ const changePassword = async ({ userId, currentPassword, newPassword }) => {
   const newHash = await hashPassword(newPassword);
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.users.update({
+    const row = await tx.user.update({
       where: { id: userId },
       data: {
         password: newHash,

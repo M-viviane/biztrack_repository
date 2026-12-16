@@ -1,5 +1,5 @@
 const { z } = require("zod");
-const { idParams } = require("./common");
+const { idParams, money } = require("./common");
 
 const EXPENSE_CATEGORIES = [
   "RENT",
@@ -19,9 +19,7 @@ const createExpenseSchema = z.object({
     message: `Category must be one of ${EXPENSE_CATEGORIES.join(", ")}`,
   }),
   description: z.string().trim().max(500).optional(),
-  amount: z.coerce
-    .number({ message: "Expense amount must be a number" })
-    .positive("Expense amount must be greater than 0"),
+  amount: money("Expense amount", { positive: true }),
   expenseDate: z.coerce.date({ message: "Invalid expense date" }).optional(),
 });
 

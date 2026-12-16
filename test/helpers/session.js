@@ -5,7 +5,7 @@
 // helper keeps a small list of users and answers that one lookup.
 //
 //   const { tokenFor, withSessionUsers } = require("./helpers/session");
-//   fakePrisma.users = withSessionUsers(fakePrisma.users);
+//   fakePrisma.user = withSessionUsers(fakePrisma.user);
 //   headers.Authorization = `Bearer ${tokenFor("ADMIN")}`;
 
 // Only loads the token code, never Prisma: safe to require before or
@@ -15,13 +15,21 @@ const { signAccessToken } = require("../../src/utils/jwt");
 // One fixed id per role, unless a test gives its own.
 const ROLE_IDS = { ADMIN: 1, MANAGER: 2, STAFF: 3 };
 
+// The business every fake user belongs to, unless a test gives its own.
+const TEST_BUSINESS_ID = 1;
+
 const sessionUsers = new Map();
 
 // Registers the user (active, version 0 unless told otherwise) and returns
 // a valid access token for them.
 const tokenFor = (
   role,
-  { id = ROLE_IDS[role] ?? 99, tokenVersion = 0, isActive = true } = {},
+  {
+    id = ROLE_IDS[role] ?? 99,
+    tokenVersion = 0,
+    isActive = true,
+    businessId = TEST_BUSINESS_ID,
+  } = {},
 ) => {
   sessionUsers.set(id, {
     id,
@@ -29,9 +37,10 @@ const tokenFor = (
     role_id: id,
     isActive,
     tokenVersion,
+    businessId,
     roles: role ? { name: role } : null,
   });
-  return signAccessToken({ id, tokenVersion });
+  return signAccessToken({ id, tokenVersion, businessId });
 };
 
 // Change a registered user, e.g. to simulate an admin deactivating them.
@@ -65,6 +74,7 @@ const withSessionUsers = (usersModel = {}) =>
 
 module.exports = {
   ROLE_IDS,
+  TEST_BUSINESS_ID,
   tokenFor,
   updateSessionUser,
   forgetSessionUser,

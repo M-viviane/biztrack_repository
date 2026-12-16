@@ -1,5 +1,5 @@
 const { z } = require("zod");
-const { positiveInt, idParams } = require("./common");
+const { positiveInt, idParams, money } = require("./common");
 
 // isActive is NOT accepted here: retiring/restoring only happens through
 // DELETE /:id and PATCH /:id/restore. Unknown fields are stripped.
@@ -16,9 +16,10 @@ const createProductSchema = z.object({
     .min(1, "SKU is required")
     .max(50, "SKU must not exceed 50 characters"),
 
-  cost_price: z.coerce.number().min(0, "Cost price cannot be negative"),
+  // Money: at most 2 decimals, sent on as a string (see common.js money()).
+  cost_price: money("Cost price"),
 
-  selling_price: z.coerce.number().min(0, "Selling price cannot be negative"),
+  selling_price: money("Selling price"),
 
   category_id: positiveInt("Category ID"),
 

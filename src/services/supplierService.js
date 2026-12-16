@@ -4,7 +4,7 @@ const { NotFoundError } = require("../utils/AppError");
 // CREATE SUPPLIER
 // Input is already checked by Zod (src/validators/suppliervalidator.js).
 const createSupplier = async ({ name, phone, email, address }) => {
-  return await prisma.suppliers.create({
+  return await prisma.supplier.create({
     data: {
       name,
       phone,
@@ -16,7 +16,7 @@ const createSupplier = async ({ name, phone, email, address }) => {
 
 // GET ALL SUPPLIERS
 const getSuppliers = async () => {
-  return await prisma.suppliers.findMany({
+  return await prisma.supplier.findMany({
     orderBy: {
       id: "asc",
     },
@@ -25,7 +25,7 @@ const getSuppliers = async () => {
 
 // GET ONE SUPPLIER
 const getSupplierById = async (id) => {
-  const supplier = await prisma.suppliers.findUnique({
+  const supplier = await prisma.supplier.findUnique({
     where: { id: Number(id) },
   });
 
