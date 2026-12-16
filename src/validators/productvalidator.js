@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery, booleanParam } = require("./listQuery");
 const { positiveInt, idParams, money } = require("./common");
 
 // isActive is NOT accepted here: retiring/restoring only happens through
@@ -33,13 +34,34 @@ const updateProductSchema = createProductSchema.partial().extend({
 });
 
 // Ready to pass to validate()
+// Query of GET /api/products. search matches name or SKU (contains, any
+// case); isActive=false (retired products) is for ADMIN only (checked in
+// the controller, which knows the role).
+const listProductsSchema = listQuery({
+  sortFields: ["id", "name", "sku", "cost_price", "selling_price"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+  filters: {
+    search: z
+      .string({ message: "search must be text" })
+      .trim()
+      .min(1, "search must not be empty")
+      .max(100, "search must be at most 100 characters")
+      .optional(),
+    categoryId: positiveInt("categoryId").optional(),
+    isActive: booleanParam("isActive").optional(),
+  },
+});
+
 const productRequests = {
+  list: { query: listProductsSchema },
   create: { body: createProductSchema },
   update: { params: idParams(), body: updateProductSchema },
   byId: { params: idParams() },
 };
 
 module.exports = {
+  listProductsSchema,
   createProductSchema,
   updateProductSchema,
   productRequests,

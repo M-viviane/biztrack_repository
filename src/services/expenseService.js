@@ -1,4 +1,6 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
+const { dateRangeFilter } = require("../validators/listQuery");
 const { NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 const { toMoney } = require("../utils/money");
@@ -68,12 +70,13 @@ const createExpense = async (
 // =========================
 // GET ALL EXPENSES
 // =========================
-const getExpenses = async () => {
-  return await prisma.expense.findMany({
-    orderBy: {
-      id: "asc",
-    },
-  });
+// One page; query is checked by Zod (listExpensesSchema).
+const getExpenses = async ({ page, limit, sort, order, startDate, endDate }) => {
+  const where = {};
+  const expenseDate = dateRangeFilter(startDate, endDate);
+  if (expenseDate) where.expenseDate = expenseDate;
+
+  return paginate("expense", { where, page, limit, sort, order });
 };
 
 // =========================

@@ -8,9 +8,8 @@ const { actorFromRequest } = require("../services/auditService");
 
 // GET ALL USERS
 const getAllUsers = async (req, res) => {
-  const users = await userService.getAllUsers();
-
-  res.status(200).json({ data: users });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await userService.getAllUsers(req.query));
 };
 
 // GET USER BY ID

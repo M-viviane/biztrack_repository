@@ -53,11 +53,8 @@ const deleteSaleNotAllowed = () => {
 };
 
 const getSales = async (req, res) => {
-  const sales = await saleService.getSales();
-
-  res.status(200).json({
-    data: sales,
-  });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await saleService.getSales(req.query));
 };
 
 const getSaleById = async (req, res) => {

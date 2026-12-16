@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 const { idParams, money } = require("./common");
 
 const EXPENSE_CATEGORIES = [
@@ -26,13 +27,23 @@ const createExpenseSchema = z.object({
 const updateExpenseSchema = createExpenseSchema.partial();
 
 // Ready to pass to validate()
+// Query of GET /api/expenses. startDate / endDate filter on expenseDate.
+const listExpensesSchema = listQuery({
+  sortFields: ["id", "expenseDate", "amount", "title"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+  dateRange: true,
+});
+
 const expenseRequests = {
+  list: { query: listExpensesSchema },
   create: { body: createExpenseSchema },
   update: { params: idParams(), body: updateExpenseSchema },
   byId: { params: idParams() },
 };
 
 module.exports = {
+  listExpensesSchema,
   EXPENSE_CATEGORIES,
   createExpenseSchema,
   updateExpenseSchema,

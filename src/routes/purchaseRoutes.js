@@ -22,6 +22,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(purchaseRequests.list),
   purchaseController.getPurchases,
 );
 

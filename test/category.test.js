@@ -43,6 +43,8 @@ const withProducts = (category, include) => {
 };
 
 const fakePrisma = {
+  // Lists read the count and the page in one transaction.
+  $transaction: async (fn) => fn(fakePrisma),
   user: withSessionUsers(), // the logged-in user, for the auth middleware
   category: {
     create: async ({ data }) => {
@@ -55,6 +57,8 @@ const fakePrisma = {
       categories
         .filter((c) => matches(c, where))
         .map((c) => withProducts(c, include)),
+    // Lists are paginated: total = every matching category.
+    count: async ({ where }) => categories.filter((c) => matches(c, where)).length,
     findFirst: async ({ where, include }) => {
       const row = categories.find((c) => matches(c, where));
       return row ? withProducts(row, include) : null;

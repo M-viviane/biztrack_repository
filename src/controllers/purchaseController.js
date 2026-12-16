@@ -21,9 +21,8 @@ const createPurchase = async (req, res) => {
 
 // GET ALL
 const getPurchases = async (req, res) => {
-  const purchases = await purchaseService.getPurchases();
-
-  res.status(200).json({ data: purchases });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await purchaseService.getPurchases(req.query));
 };
 
 // GET ONE

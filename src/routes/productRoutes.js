@@ -16,6 +16,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(productRequests.list),
   productController.getProducts,
 );
 

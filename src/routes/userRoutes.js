@@ -14,7 +14,12 @@ const { userRequests } = require("../validators/uservalidator");
 const adminOnly = [authMiddleware, roleMiddleware("ADMIN")];
 
 // LIST USERS
-router.get("/", ...adminOnly, userController.getAllUsers);
+router.get(
+  "/",
+  ...adminOnly,
+  validate(userRequests.list),
+  userController.getAllUsers,
+);
 
 // CREATE USER: body { name, email, role }; returns a temporary password.
 router.post(

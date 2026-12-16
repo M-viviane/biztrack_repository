@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
 const { AppError, ConflictError, NotFoundError } = require("../utils/AppError");
 const {
   generateTemporaryPassword,
@@ -121,14 +122,9 @@ const findRole = async (name) => {
 // ======================================
 // LIST AND READ
 // ======================================
-const getAllUsers = async () => {
-  return await prisma.user.findMany({
-    select: PUBLIC_USER_SELECT,
-    orderBy: {
-      id: "asc",
-    },
-  });
-};
+// One page; query is checked by Zod (listUsersSchema).
+const getAllUsers = async ({ page, limit, sort, order }) =>
+  paginate("user", { select: PUBLIC_USER_SELECT, page, limit, sort, order });
 
 // id is already a positive integer (checked by Zod in the route).
 const getUserById = async (id) => {

@@ -1,5 +1,5 @@
 const productService = require("../services/productService");
-const { NotFoundError } = require("../utils/AppError");
+const { ForbiddenError, NotFoundError } = require("../utils/AppError");
 const { actorFromRequest } = require("../services/auditService");
 
 // No try/catch here: Express 5 forwards errors thrown in async handlers
@@ -22,10 +22,15 @@ const createProduct = async (req, res) => {
 };
 
 // GET - Get all products
+// GET - List products (one page): { data, meta: { page, limit, total } }.
+// Retired products (isActive=false) are listed for ADMIN only, as with
+// GET /:id: other roles only ever see active products.
 const getProducts = async (req, res) => {
-  const products = await productService.getProducts();
+  if (req.query.isActive === false && req.user.role !== "ADMIN") {
+    throw new ForbiddenError("Only an ADMIN can list retired products");
+  }
 
-  res.status(200).json({ data: products });
+  res.status(200).json(await productService.getProducts(req.query));
 };
 
 // GET - Get one product

@@ -18,11 +18,8 @@ const createExpense = async (req, res) => {
 
 // GET ALL
 const getExpenses = async (req, res) => {
-  const expenses = await expenseService.getExpenses();
-
-  res.status(200).json({
-    data: expenses,
-  });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await expenseService.getExpenses(req.query));
 };
 
 // GET BY ID
