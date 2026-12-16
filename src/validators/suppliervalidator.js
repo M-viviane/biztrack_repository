@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 const { idParams } = require("./common");
 
 const createSupplierSchema = z.object({
@@ -13,12 +14,21 @@ const createSupplierSchema = z.object({
 });
 
 // Ready to pass to validate()
+// Query of GET /api/suppliers.
+const listSuppliersSchema = listQuery({
+  sortFields: ["id", "name", "created_at"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+});
+
 const supplierRequests = {
+  list: { query: listSuppliersSchema },
   create: { body: createSupplierSchema },
   byId: { params: idParams() },
 };
 
 module.exports = {
+  listSuppliersSchema,
   createSupplierSchema,
   supplierRequests,
 };

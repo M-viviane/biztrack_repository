@@ -43,11 +43,8 @@ const stockOut = async (req, res) => {
 
 // GET CURRENT INVENTORY
 const getInventory = async (req, res) => {
-  const inventory = await inventoryService.getInventory();
-
-  res.status(200).json({
-    data: inventory,
-  });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await inventoryService.getInventory(req.query));
 };
 
 // GET INVENTORY BY PRODUCT
@@ -63,22 +60,18 @@ const getInventoryByProduct = async (req, res) => {
 
 // GET ALL MOVEMENTS
 const getMovements = async (req, res) => {
-  const movements = await inventoryService.getMovements();
-
-  res.status(200).json({
-    data: movements,
-  });
+  // One page: { data, meta: { page, limit, total } }
+  res.status(200).json(await inventoryService.getMovements(req.query));
 };
 
 // GET MOVEMENTS BY PRODUCT
 const getMovementsByProduct = async (req, res) => {
   const productId = req.params.productId;
 
-  const movements = await inventoryService.getMovementsByProduct(productId);
-
-  res.status(200).json({
-    data: movements,
-  });
+  // One page: { data, meta: { page, limit, total } }
+  res
+    .status(200)
+    .json(await inventoryService.getMovementsByProduct(productId, req.query));
 };
 
 module.exports = {

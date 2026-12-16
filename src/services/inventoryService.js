@@ -1,4 +1,6 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
+const { dateRangeFilter } = require("../validators/listQuery");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 const { takeStock } = require("./stockService");
@@ -179,16 +181,15 @@ const stockOut = async ({ productId, quantity, reference, userId, ip }) => {
 // =========================
 // GET ALL INVENTORY
 // =========================
-const getInventory = async () => {
-  return await prisma.inventory.findMany({
-    include: {
-      product: true,
-    },
-    orderBy: {
-      id: "asc",
-    },
+// One page; query is checked by Zod (listInventorySchema).
+const getInventory = async ({ page, limit, sort, order }) =>
+  paginate("inventory", {
+    include: { product: true },
+    page,
+    limit,
+    sort,
+    order,
   });
-};
 
 // =========================
 // GET INVENTORY BY PRODUCT
@@ -213,19 +214,29 @@ const getInventoryByProduct = async (productId) => {
 // =========================
 // GET ALL MOVEMENTS
 // =========================
-const getMovements = async () => {
-  return await prisma.inventoryMovement.findMany({
-    include: movementInclude,
-    orderBy: {
-      createdAt: "asc",
-    },
-  });
+// One page; query is checked by Zod (listMovementsSchema).
+// startDate / endDate filter on createdAt.
+const movementWhere = ({ startDate, endDate }, extra = {}) => {
+  const where = { ...extra };
+  const createdAt = dateRangeFilter(startDate, endDate);
+  if (createdAt) where.createdAt = createdAt;
+  return where;
 };
+
+const getMovements = async (query) =>
+  paginate("inventoryMovement", {
+    where: movementWhere(query),
+    include: movementInclude,
+    page: query.page,
+    limit: query.limit,
+    sort: query.sort,
+    order: query.order,
+  });
 
 // =========================
 // GET MOVEMENTS BY PRODUCT
 // =========================
-const getMovementsByProduct = async (productId) => {
+const getMovementsByProduct = async (productId, query) => {
   // 404 for a product that does not exist IN THIS BUSINESS (the lookup is
   // scoped), like every other route that takes an id: another business's
   // product id answers exactly like a missing one, never an empty 200.
@@ -238,14 +249,13 @@ const getMovementsByProduct = async (productId) => {
     throw new NotFoundError("Product not found");
   }
 
-  return await prisma.inventoryMovement.findMany({
-    where: {
-      productId: Number(productId),
-    },
+  return paginate("inventoryMovement", {
+    where: movementWhere(query, { productId: Number(productId) }),
     include: movementInclude,
-    orderBy: {
-      createdAt: "asc",
-    },
+    page: query.page,
+    limit: query.limit,
+    sort: query.sort,
+    order: query.order,
   });
 };
 

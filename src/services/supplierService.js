@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
 const { NotFoundError } = require("../utils/AppError");
 
 // CREATE SUPPLIER
@@ -15,13 +16,9 @@ const createSupplier = async ({ name, phone, email, address }) => {
 };
 
 // GET ALL SUPPLIERS
-const getSuppliers = async () => {
-  return await prisma.supplier.findMany({
-    orderBy: {
-      id: "asc",
-    },
-  });
-};
+// One page; query is checked by Zod (listSuppliersSchema).
+const getSuppliers = async ({ page, limit, sort, order }) =>
+  paginate("supplier", { page, limit, sort, order });
 
 // GET ONE SUPPLIER
 const getSupplierById = async (id) => {

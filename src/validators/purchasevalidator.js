@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 const {
   positiveInt,
   idParams,
@@ -87,7 +88,16 @@ const updatePurchaseSchema = z
   .transform(({ supplierId }) => ({ supplierId }));
 
 // Ready to pass to validate()
+// Query of GET /api/purchase. startDate / endDate filter on purchase_date.
+const listPurchasesSchema = listQuery({
+  sortFields: ["id", "purchase_date", "total_amount"],
+  defaultSort: "id",
+  defaultOrder: "asc",
+  dateRange: true,
+});
+
 const purchaseRequests = {
+  list: { query: listPurchasesSchema },
   create: { body: createPurchaseSchema },
   update: { params: idParams(), body: updatePurchaseSchema },
   byId: { params: idParams() },
@@ -95,6 +105,7 @@ const purchaseRequests = {
 };
 
 module.exports = {
+  listPurchasesSchema,
   createPurchaseSchema,
   updatePurchaseSchema,
   purchaseRequests,

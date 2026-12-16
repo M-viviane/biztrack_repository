@@ -61,6 +61,8 @@ const createFakeUserDb = () => {
       },
       findMany: async ({ select } = {}) =>
         state.users.map((u) => shapeUser(u, { select })),
+      // Lists are paginated (src/utils/pagination.js): total = every user.
+      count: async () => state.users.length,
       create: async ({ data, select, include }) => {
         if (state.users.some((u) => u.email === data.email)) {
           throw prismaError("P2002", "Unique constraint failed", {

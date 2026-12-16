@@ -56,6 +56,8 @@ const fakeModels = {
       saved.push({ table: "inventoryMovement.findMany", args });
       return [];
     },
+    // Lists are paginated: the total is counted first.
+    count: async () => 0,
   },
   sale: { create: record("sale") },
   saleItem: { create: record("saleItem") },

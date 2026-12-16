@@ -148,13 +148,34 @@ const GET_ROUTES = [
   "/api/users/1",
 ];
 
-test("every GET endpoint answers 200 with only { data }", async () => {
+// Paginated lists answer { data: [...one page], meta: { page, limit, total } }.
+const LIST_ROUTES = new Set([
+  "/api/products",
+  "/api/inventory",
+  "/api/inventory/movements",
+  "/api/inventory/movements/product/1",
+  "/api/suppliers",
+  "/api/category",
+  "/api/purchase",
+  "/api/sales",
+  "/api/expenses",
+  "/api/users",
+]);
+
+test("every GET endpoint answers 200 with { data }, lists with { data, meta }", async () => {
   overrides["product.findUnique"] = async () => ({ id: 1, isActive: true });
 
   for (const url of GET_ROUTES) {
     const res = await request("GET", url);
     assert.equal(res.status, 200, `${url} -> ${JSON.stringify(res.body)}`);
-    assert.deepEqual(Object.keys(res.body), ["data"], url);
+    if (LIST_ROUTES.has(url)) {
+      assert.deepEqual(Object.keys(res.body), ["data", "meta"], url);
+      assert.ok(Array.isArray(res.body.data), `${url}: data is the page`);
+      // No query: page 1, 20 rows (the fake has none).
+      assert.deepEqual(res.body.meta, { page: 1, limit: 20, total: 0 }, url);
+    } else {
+      assert.deepEqual(Object.keys(res.body), ["data"], url);
+    }
   }
 });
 

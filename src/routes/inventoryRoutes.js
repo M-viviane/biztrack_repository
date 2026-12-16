@@ -33,6 +33,7 @@ router.get(
   "/",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(inventoryRequests.list),
   inventoryController.getInventory,
 );
 
@@ -50,6 +51,7 @@ router.get(
   "/movements",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
+  validate(inventoryRequests.movements),
   inventoryController.getMovements,
 );
 
@@ -58,7 +60,7 @@ router.get(
   "/movements/product/:productId",
   authMiddleware,
   roleMiddleware("ADMIN", "MANAGER", "STAFF"),
-  validate(inventoryRequests.byProduct),
+  validate(inventoryRequests.movementsByProduct),
   inventoryController.getMovementsByProduct,
 );
 

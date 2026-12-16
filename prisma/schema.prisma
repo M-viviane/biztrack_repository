@@ -97,7 +97,11 @@ model Product {
 
   @@unique([businessId, sku])
   @@unique([id, businessId])
-  @@index([businessId])
+  // List filters and sorting (GET /api/products), always inside one
+  // business. SKU search/sort uses the unique (businessId, sku) above.
+  @@index([businessId, name])
+  @@index([businessId, category_id])
+  @@index([businessId, isActive])
   @@map("product")
 }
 
@@ -152,6 +156,8 @@ model Purchase {
   @@index([user_id])
   @@index([status])
   @@index([businessId, status])
+  // Date-range lists and sorting (GET /api/purchase?startDate=&endDate=)
+  @@index([businessId, purchase_date])
   @@map("purchases")
 }
 
@@ -233,6 +239,8 @@ model Sale {
   @@index([user_id])
   @@index([status])
   @@index([businessId, status])
+  // Date-range lists and sorting (GET /api/sales?startDate=&endDate=)
+  @@index([businessId, sale_date])
   @@map("sales")
 }
 
@@ -468,7 +476,9 @@ model InventoryMovement {
   @@index([productId])
   @@index([type])
   @@index([userId])
-  @@index([businessId])
+  // Date-range lists and sorting (GET /api/inventory/movements);
+  // also serves every query that only filters by business.
+  @@index([businessId, createdAt])
   @@map("inventory_movements")
 }
 
@@ -485,6 +495,8 @@ model Expense {
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@index([businessId])
+  // Date-range lists and sorting (GET /api/expenses?startDate=&endDate=);
+  // also serves every query that only filters by business.
+  @@index([businessId, expenseDate])
   @@map("expenses")
 }

@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { listQuery } = require("./listQuery");
 const {
   MAX_INT,
   positiveInt,
@@ -77,7 +78,17 @@ const createSaleReturnSchema = z.object({
 });
 
 // Ready to pass to validate()
+// Query of GET /api/sales. startDate / endDate filter on sale_date.
+// Default order: newest first (id desc), as before.
+const listSalesSchema = listQuery({
+  sortFields: ["id", "sale_date", "total_amount"],
+  defaultSort: "id",
+  defaultOrder: "desc",
+  dateRange: true,
+});
+
 const saleRequests = {
+  list: { query: listSalesSchema },
   create: { body: createSaleSchema },
   byId: { params: idParams() },
   void: { params: idParams(), body: voidSchema },
@@ -85,6 +96,7 @@ const saleRequests = {
 };
 
 module.exports = {
+  listSalesSchema,
   createSaleSchema,
   createSaleReturnSchema,
   saleRequests,

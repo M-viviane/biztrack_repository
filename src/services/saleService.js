@@ -1,4 +1,6 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
+const { dateRangeFilter } = require("../validators/listQuery");
 const { ConflictError, NotFoundError } = require("../utils/AppError");
 const requireUserId = require("../utils/requireUserId");
 const {
@@ -395,12 +397,19 @@ const createSaleReturn = async ({ saleId, userId, reason, items, ip }) => {
 // GET ALL SALES
 // =========================
 // Voided sales are listed too (with status VOIDED): nothing disappears.
-const getSales = async () => {
-  return await prisma.sale.findMany({
+// One page; query is checked by Zod (listSalesSchema).
+const getSales = async ({ page, limit, sort, order, startDate, endDate }) => {
+  const where = {};
+  const saleDate = dateRangeFilter(startDate, endDate);
+  if (saleDate) where.sale_date = saleDate;
+
+  return paginate("sale", {
+    where,
     include: SALE_INCLUDE,
-    orderBy: {
-      id: "desc",
-    },
+    page,
+    limit,
+    sort,
+    order,
   });
 };
 

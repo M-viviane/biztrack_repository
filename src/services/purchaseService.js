@@ -1,4 +1,6 @@
 const prisma = require("../config/prisma");
+const { paginate } = require("../utils/pagination");
+const { dateRangeFilter } = require("../validators/listQuery");
 const {
   ConflictError,
   NotFoundError,
@@ -205,12 +207,19 @@ const createPurchase = async ({ supplierId, userId, items, ip }) => {
 // GET ALL PURCHASES
 // ======================================
 // Voided purchases are listed too (with status VOIDED): nothing disappears.
-const getPurchases = async () => {
-  return await prisma.purchase.findMany({
+// One page; query is checked by Zod (listPurchasesSchema).
+const getPurchases = async ({ page, limit, sort, order, startDate, endDate }) => {
+  const where = {};
+  const purchaseDate = dateRangeFilter(startDate, endDate);
+  if (purchaseDate) where.purchase_date = purchaseDate;
+
+  return paginate("purchase", {
+    where,
     include: PURCHASE_INCLUDE,
-    orderBy: {
-      id: "asc",
-    },
+    page,
+    limit,
+    sort,
+    order,
   });
 };
 
